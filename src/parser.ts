@@ -44,20 +44,52 @@ export type Body = {
   links: { url: string; text: string }[];
   media: { url: string; alt: string }[];
   extractionTruncated: boolean;
-  hiddenLinks?: { detected: boolean; placeholders: number; destinationsReconstructed: false };
+  hiddenLinks?: { detected: boolean; placeholders: number; destinationsReconstructed: false; authenticationNavigation?: { url: string; text: string; action: 'register' | 'login' }[]; authenticationNavigationOmitted?: number };
 };
+function hiddenReferences($: CheerioAPI, root: Selection, base: string) {
+  const copy = root.clone();
+  copy.find('pre,.bbc_code,div.code').remove();
+  const authentication: { url: string; text: string; action: 'register' | 'login' }[] = [];
+  copy.find('a[href]').each((_, element) => {
+    const link = $(element), url = publicLink(link.attr('href'), base);
+    if (!url) return;
+    const parsed = new URL(url);
+    if (parsed.origin !== ORIGIN) return;
+    const action = new URLSearchParams(parsed.search.slice(1).replace(/;/g, '&')).get('action');
+    const route = parsed.pathname.replace(/\/+$/, '').split('/').at(-1);
+    const kind = action === 'register' || route === 'register' || route === 'registrarse' ? 'register' : action === 'login' || route === 'login' || route === 'ingresar' ? 'login' : null;
+    if (!kind) return;
+    authentication.push({ url, text: truncateUnicode(clean(link.text()), 300), action: kind });
+    link.replaceWith(' UNDERC0DE_AUTH_' + (authentication.length - 1) + ' ');
+  });
+  const text = clean(copy.text()), excluded = new Set<string>();
+  const recordNavigation = (register: string, login: string) => {
+    const first = authentication[Number(register)], second = authentication[Number(login)];
+    if (first?.action !== 'register' || second?.action !== 'login') return false;
+    excluded.add(first.url); excluded.add(second.url); return true;
+  };
+  const english = /You are not allowed to view links\.?/gi;
+  let placeholders = [...text.matchAll(english)].length;
+  for (const match of text.matchAll(/You are not allowed to view links\.?\s*UNDERC0DE_AUTH_(\d+)\s*(?:or|o)\s*UNDERC0DE_AUTH_(\d+)/gi)) recordNavigation(match[1]!, match[2]!);
+  // The Spanish template pairs this exact notice with auth anchors. Ordinary
+  // membership prose, or an example in a code block, is not a locked citation.
+  for (const match of text.matchAll(/Los enlaces son s[oó]lo para miembros\.?\s*UNDERC0DE_AUTH_(\d+)\s+o\s+UNDERC0DE_AUTH_(\d+)/gi)) {
+    if (recordNavigation(match[1]!, match[2]!)) placeholders++;
+  }
+  const navigation = [...new Map(authentication.filter(link => excluded.has(link.url)).map(link => [link.url, link])).values()];
+  return { placeholders, excluded, navigation };
+}
 export function parseBody(html: string, base: string): Body {
   const $ = load('<section id="body-root">' + html + '</section>'), root = $('#body-root');
   // Observed Underc0de template controls, outside the author's message content.
   root.children('.u0r[data-msg],.u0p4-bar,.u0-topic-tags,.u0ia-tag').remove();
   root.find('script,style,noscript,iframe,object,embed,form').remove();
-  const hiddenPattern = /You are not allowed to view links\.?\s*(?:Register or Login)?/gi;
-  const hiddenCount = [...root.text().matchAll(hiddenPattern)].length;
+  const hidden = hiddenReferences($, root, base);
   const links = new Map<string, { url: string; text: string }>();
   root.find('a[href]').each((_, e) => {
     if ($(e).parents('pre,.bbc_code,div.code').length || /You are not allowed to view links/i.test($(e).text())) return;
     const url = publicLink($(e).attr('href'), base);
-    if (url && !links.has(url)) links.set(url, { url, text: truncateUnicode(clean($(e).text()), 300) });
+    if (url && !hidden.excluded.has(url) && !links.has(url)) links.set(url, { url, text: truncateUnicode(clean($(e).text()), 300) });
   });
   const media = new Map<string, { url: string; alt: string }>();
   root.find('img[src]').each((_, e) => { const url = publicLink($(e).attr('src'), base); if (url) media.set(url, { url, alt: truncateUnicode($(e).attr('alt') ?? '', 300) }); });
@@ -67,8 +99,11 @@ export function parseBody(html: string, base: string): Body {
     const codeClasses = (el.find('code').first().attr('class') ?? '').split(/\s+/);
     const languageClass = [...classes, ...codeClasses].find(value => /^(?:language-|lang-)/.test(value));
     const language = languageClass?.replace(/^(?:language-|lang-)/, '') ?? classes.find(value => !['code', 'bbc_code', 'geshi', 'prettyprint', 'linenums', 'line-numbers'].includes(value)) ?? null;
-    const lines = el.is('pre') ? el.find('ol > li') : $();
-    const text = lines.length ? lines.map((_, li) => plain($, $(li), true)).get().join('\n') : plain($, el, true);
+    const content = el.clone();
+    content.find('.line-numbers-rows,.u0lang,.code-toolbar,.toolbar,.copy-code,.copy-button,button,[aria-hidden="true"]').remove();
+    const lines = el.is('pre') ? content.find('ol > li') : $();
+    const code = content.find('code').first();
+    const text = lines.length ? lines.map((_, li) => plain($, $(li), true)).get().join('\n') : plain($, code.length ? code : content, true);
     codeBlocks.push({ language, text, quoted: el.parents('div.quote,blockquote,.bbc_quote').length > 0 });
     el.replaceWith('\n[code block ' + codeBlocks.length + ']\n');
   });
@@ -79,12 +114,18 @@ export function parseBody(html: string, base: string): Body {
     header.remove(); el.replaceWith('\n[quote ' + quotes.length + ']\n');
   });
   root.find('img').each((_, e) => { const alt = $(e).attr('alt'); $(e).replaceWith(alt ? '[image: ' + alt + ']' : '[image]'); });
-  return { text: plain($, root), codeBlocks: codeBlocks.slice(0, 50), quotes: quotes.slice(0, 50), links: [...links.values()].slice(0, 200), media: [...media.values()].slice(0, 50), extractionTruncated: codeBlocks.length > 50 || quotes.length > 50 || links.size > 200 || media.size > 50, hiddenLinks: { detected: hiddenCount > 0, placeholders: hiddenCount, destinationsReconstructed: false } };
+  return { text: plain($, root), codeBlocks: codeBlocks.slice(0, 50), quotes: quotes.slice(0, 50), links: [...links.values()].slice(0, 200), media: [...media.values()].slice(0, 50), extractionTruncated: codeBlocks.length > 50 || quotes.length > 50 || links.size > 200 || media.size > 50 || hidden.navigation.length > 20, hiddenLinks: { detected: hidden.placeholders > 0, placeholders: hidden.placeholders, destinationsReconstructed: false, ...(hidden.navigation.length ? { authenticationNavigation: hidden.navigation.slice(0, 20), authenticationNavigationOmitted: Math.max(0, hidden.navigation.length - 20) } : {}) } };
 }
 function numericCount(text: string): number | null { const digits = clean(text).replace(/[.,\s]/g, ''); return /^\d+$/.test(digits) && Number.isSafeInteger(Number(digits)) ? Number(digits) : null; }
 function author($: CheerioAPI, area: Selection) {
-  const link = area.find('a[href*="action=profile"],a[href*="/profile/"],a[href*="/profiles/"],a[href*="/profile/"],a.username,a[href*="/perfil/"]').filter((_, e) => clean($(e).text()).length > 0).first();
-  return { name: clean(link.text()) || clean(area.find('.username,h4').first().text()) || null, profileUrl: publicLink(link.attr('href')) };
+  const displayed = (element: Selection) => {
+    const copy = element.clone();
+    copy.find('.smf_swaptip,.sr-only,.visually-hidden,[hidden],[aria-hidden="true"]').remove();
+    copy.find('[style]').filter((_, e) => /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\s*(?:!important\s*)?(?:;|$)/i.test($(e).attr('style') ?? '')).remove();
+    return clean(copy.text());
+  };
+  const link = area.find('a[href*="action=profile"],a[href*="/profile/"],a[href*="/profiles/"],a.username,a[href*="/perfil/"]').filter((_, e) => displayed($(e)).length > 0).first();
+  return { name: displayed(link) || displayed(area.find('.username,h4').first()) || null, profileUrl: publicLink(link.attr('href')) };
 }
 function pageError($: CheerioAPI): void {
   const title = clean($('title').text()).replace(/^[¡!¿?]+|[¡!¿?]+$/g, '');
@@ -237,7 +278,20 @@ export function parseFeed(xml: string) {
   const items = $('channel > item').map((_, e) => {
     const el = $(e), candidate = topicLink(el.children('link').text()); if (!candidate) return null;
     const rawDate = el.children('pubDate').text();
-    return { title: el.children('title').text(), url: candidate.url, topicId: candidate.ref.id, messageId: candidate.ref.messageId, publishedRaw: rawDate, publishedAt: Number.isFinite(Date.parse(rawDate)) ? new Date(rawDate).toISOString() : null, body: parseBody(el.children('description').text(), candidate.url) };
+    return {
+      title: el.children('title').text(), url: candidate.url, topicId: candidate.ref.id, messageId: candidate.ref.messageId,
+      publishedRaw: rawDate, publishedAt: Number.isFinite(Date.parse(rawDate)) ? new Date(rawDate).toISOString() : null,
+      sourceBody: {
+        kind: 'rss_excerpt', complete: null, completeness: 'unknown', localWindowScope: 'received_rss_description',
+        recovery: {
+          tool: 'read_post',
+          arguments: candidate.ref.messageId === null ? { topic: candidate.url } : { topic: candidate.ref.id ?? candidate.url, messageId: candidate.ref.messageId },
+          exactMessage: candidate.ref.messageId !== null,
+        },
+      },
+      provenance: provenance(false),
+      body: parseBody(el.children('description').text(), candidate.url),
+    };
   }).get();
-  return { items, coverage: { exhaustive: false, recentWindowOnly: true, note: 'RSS is a recent message window, not full-text search or complete topic history.' } };
+  return { items, coverage: { exhaustive: false, recentWindowOnly: true, sourceBodiesMayBeAbbreviated: true, localTruncationScope: 'received_rss_descriptions', note: 'RSS is a recent message window, not full-text search or complete topic history. Individual descriptions can abbreviate original messages even when local contentTruncated is false. Follow each item sourceBody.recovery for the original message and its original provenance markers.' } };
 }
