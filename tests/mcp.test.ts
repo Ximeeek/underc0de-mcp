@@ -80,6 +80,9 @@ test('real stdio MCP child exposes the offline research contract without network
       assert.equal(result.isError,undefined); assert.equal(payload.ok,true); assert.equal(payload.data.liveFindings,false);
       assert.ok(payload.data.matchedAreas.includes('xss')); assert.ok(payload.data.matchedAreas.includes('access-control'));
       assert.ok(payload.data.queries.length<=16); assert.ok(payload.data.primaryReferences.some((reference:any)=>reference.url.startsWith('https://owasp.org/')));
+      const normalized=await call('research_plan',{topic:'XSS\u0000\tIDOR\n'}); const normalizedPayload=normalized.structuredContent as any;
+      assert.equal(normalizedPayload.ok,true); assert.equal(normalizedPayload.data.topic,'XSS IDOR'); assert.doesNotMatch(normalizedPayload.data.topic,/[\p{Cc}\p{Cf}]/u);
+      const controls=await call('research_plan',{topic:'\u0000'}); assert.equal(controls.isError,true); assert.equal((controls.structuredContent as any).error.code,'INVALID_ARGUMENT');
       const catalog=(await call('api_board_catalog')).structuredContent as any;
       assert.equal(catalog.ok,true); assert.equal(catalog.data.source.live,false); assert.equal(catalog.data.coverage.apiBoardFilterVerified,false);
     });

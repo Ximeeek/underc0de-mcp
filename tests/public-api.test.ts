@@ -265,6 +265,19 @@ test('source windows reconstruct original markup exactly and reject offsets beyo
   await f.api.close();
 });
 
+test('source markup windows preserve Unicode scalar boundaries', async () => {
+  const markup = 'x'.repeat(99) + '🔐' + 'y'.repeat(120);
+  const f = fixture(url => jsonResponse(envelope([post({ body: b64(markup) })]), {}, url));
+  const first = await f.api.readPost({ topic: 101, maxContentChars: 100, fresh: false });
+  assert.equal(first.message.body.sourceMarkup, 'x'.repeat(99));
+  assert.equal(first.message.body.coverage.nextContentOffset, 99);
+  const second = await f.api.readPost({ topic: 101, contentOffset: 99, maxContentChars: 100, fresh: false });
+  assert.equal(first.message.body.sourceMarkup + second.message.body.sourceMarkup, markup.slice(0, second.message.body.coverage.nextContentOffset!));
+  assert.doesNotMatch(first.message.body.sourceMarkup, /[\uD800-\uDFFF]/u);
+  await rejectsCode(f.api.readPost({ topic: 101, contentOffset: 100, maxContentChars: 100, fresh: false }), 'INVALID_ARGUMENT');
+  await f.api.close();
+});
+
 test('topic content uses a bounded aggregate budget and exposes recovery offsets for every truncated message', async () => {
   const markup = 'x'.repeat(40_000);
   const f = fixture(url => jsonResponse(envelope([post({ body: b64(markup) }), post({ id_msg: 502, body: b64(markup) }), post({ id_msg: 503, body: b64('tail') })]), {}, url));

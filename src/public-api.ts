@@ -56,7 +56,15 @@ function windowText(text: string, maxChars: number, start = 0) {
   bounded(start, 0, 16_777_216, 'contentOffset');
   bounded(maxChars, 0, 50_000, 'maxContentChars');
   if (start > text.length) throw new ForumError('INVALID_ARGUMENT', 'contentOffset exceeds this message source markup length.', { contentCharactersTotal: text.length });
-  const sourceMarkup = text.slice(start, start + maxChars), end = start + sourceMarkup.length;
+  const isHighSurrogate = (index: number) => { const code = text.charCodeAt(index); return code >= 0xD800 && code <= 0xDBFF; };
+  const isLowSurrogate = (index: number) => { const code = text.charCodeAt(index); return code >= 0xDC00 && code <= 0xDFFF; };
+  if (start > 0 && start < text.length && isHighSurrogate(start - 1) && isLowSurrogate(start)) {
+    throw new ForumError('INVALID_ARGUMENT', 'contentOffset cannot split a Unicode character.', { contentCharactersTotal: text.length });
+  }
+  let end = Math.min(text.length, start + maxChars);
+  if (end < text.length && end > start && isHighSurrogate(end - 1) && isLowSurrogate(end)) end--;
+  const sourceMarkup = text.slice(start, end);
+  end = start + sourceMarkup.length;
   return { format: 'mixed_smf_markup' as const, sourceMarkup, coverage: { contentOffset: start, contentCharactersTotal: text.length, returnedContentCharacters: sourceMarkup.length, nextContentOffset: end < text.length ? end : null, contentTruncated: start > 0 || end < text.length, order: 'original_source_markup', externalUrlsFetched: false, codeExecuted: false } };
 }
 function coverage(limit: number, returned: number) {

@@ -234,7 +234,7 @@ A zero-match result means no matching **titles within the scanned bounds**. It s
 
 ## Output and evidence
 
-API results retain the exact fixed endpoint, read parameters, fetched time and cache state, plus native public message permalinks. Subject/body text is decoded from validated base64 UTF-8; bodies remain original `mixed_smf_markup`, not synthesized HTML. First-publication, later-activity and edit times remain separate Unix-derived UTC values. Board membership, reply parents and AI labels are not invented. Coverage remains non-exhaustive even after every returned character has been recovered.
+API results retain the exact fixed endpoint, read parameters, fetched time and cache state, plus native public message permalinks. Subject/body text is decoded from validated base64 UTF-8; bodies remain original `mixed_smf_markup`, not synthesized HTML. First-publication, later-activity and edit times remain separate Unix-derived UTC values. Board membership, reply parents and AI labels are not invented. Content continuation uses UTF-16 offsets at Unicode character boundaries, so a window can end just before its nominal limit rather than split a character. Coverage remains non-exhaustive even after every returned character has been recovered.
 
 Native HTML results retain source URL, fetched time and cache state. Message reads keep exact identifiers, author attribution, original displayed dates, edit text, code/quote boundaries and coverage metadata where the source markup supplies them. Unknown dates, timezones and reply parents remain unknown. Native thread order is flat chronological; no reply tree is invented.
 

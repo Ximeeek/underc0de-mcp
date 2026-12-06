@@ -70,8 +70,9 @@ const baseReferences: Reference[] = [
 ];
 
 export function planResearch(topic: string) {
-  if (typeof topic !== 'string' || !topic.trim() || topic.trim().length > 300) throw new ForumError('INVALID_ARGUMENT', 'Research topic must contain 1 to 300 characters.');
-  const text = topic.trim();
+  if (typeof topic !== 'string') throw new ForumError('INVALID_ARGUMENT', 'Research topic must contain 1 to 300 letters or numbers.');
+  const text = topic.replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/gu, ' ').trim();
+  if (!text || !/[\p{L}\p{N}]/u.test(text) || text.length > 300) throw new ForumError('INVALID_ARGUMENT', 'Research topic must contain 1 to 300 letters or numbers.');
   const matched = areas.filter(area => area.match.test(normalize(text)));
   const selected = matched.length ? matched : [areas.find(area => area.key === 'reporting')!];
   const boardIdsByArea: Record<string, number[]> = {

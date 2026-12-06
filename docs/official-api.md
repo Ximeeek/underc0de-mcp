@@ -83,7 +83,7 @@ IDs, counts, flags and Unix times were JSON numbers. Names and encoded text were
 
 Decoded message bodies contain **mixed SMF source markup**: BBCode and HTML fragments such as line breaks can coexist. The API result labels this `mixed_smf_markup` and returns the original decoded stream as `sourceMarkup`. It is not a synthesized HTML document or a normalized rendering. Markup, links and code remain inert source material. External links are not fetched and code is not executed.
 
-`read_api_post` exposes `contentOffset`, `contentCharactersTotal`, `returnedContentCharacters`, `nextContentOffset` and truncation coverage. Follow the returned continuation offset for the same exact message. These offsets address the original decoded JavaScript string, not bytes in the base64 representation or native forum page offsets. Topic-level content budgets are separate from which message rows were fetched.
+`read_api_post` exposes `contentOffset`, `contentCharactersTotal`, `returnedContentCharacters`, `nextContentOffset` and truncation coverage. Follow the returned continuation offset for the same exact message. These offsets address UTF-16 code units in the original decoded JavaScript string, not bytes in the base64 representation or native forum page offsets. An offset inside a surrogate pair is rejected, and a window ending at a pair boundary is shortened rather than returning half a character. Topic-level content budgets are separate from which message rows were fetched.
 
 Provenance preserves the exact API endpoint, read method, submitted numeric parameters, fetch time, cache status and `transport: official_api`. Public citations point to native forum permalinks:
 

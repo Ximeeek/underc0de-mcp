@@ -130,6 +130,13 @@ test('research plans remain bounded curated data with maintained primary referen
   assert.equal(planResearch('prompt injection').matchedAreas.includes('sql-injection'), false);
 });
 
+test('research planning normalizes control characters and rejects control-only input', () => {
+  const plan = planResearch('  XSS\u0000\tIDOR\n');
+  assert.equal(plan.topic, 'XSS IDOR');
+  assert.doesNotMatch(plan.topic, /[\p{Cc}\p{Cf}]/u);
+  for (const topic of ['\u0000', '\u200b', '\u0000\u0009\u000a']) assert.throws(() => planResearch(topic), { code: 'INVALID_ARGUMENT' });
+});
+
 test('creating and closing an MCP server performs no network request or browser launch', async () => {
   const { server, http, transport } = createServer(loadConfig({}));
   assert.equal(http.status().networkRequests, 0); assert.equal((await transport.sessionStatus()).state,'not_started');

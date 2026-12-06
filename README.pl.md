@@ -234,7 +234,7 @@ Brak wyników oznacza brak dopasowanych **tytułów w przeczytanym zakresie**. N
 
 ## Wyniki i pochodzenie
 
-Wyniki API zachowują dokładny stały endpoint, parametry odczytu, czas pobrania i stan cache oraz natywne publiczne permalinki wiadomości. Tytuły i treść są dekodowane ze zweryfikowanego base64 UTF-8; body pozostaje oryginalnym `mixed_smf_markup`, a nie syntetycznym HTML. Daty pierwszej publikacji, późniejszej aktywności i edycji pozostają osobnymi wartościami UTC z sekund Unix. Przynależność do działu, rodzice odpowiedzi i oznaczenia AI nie są wymyślane. Zakres nadal jest niepełny, nawet po odzyskaniu każdego zwróconego znaku.
+Wyniki API zachowują dokładny stały endpoint, parametry odczytu, czas pobrania i stan cache oraz natywne publiczne permalinki wiadomości. Tytuły i treść są dekodowane ze zweryfikowanego base64 UTF-8; body pozostaje oryginalnym `mixed_smf_markup`, a nie syntetycznym HTML. Daty pierwszej publikacji, późniejszej aktywności i edycji pozostają osobnymi wartościami UTC z sekund Unix. Przynależność do działu, rodzice odpowiedzi i oznaczenia AI nie są wymyślane. Kontynuacja treści używa offsetów UTF-16 na granicach znaków Unicode; fragment może być krótszy, aby nie przeciąć znaku. Zakres nadal jest niepełny, nawet po odzyskaniu każdego zwróconego znaku.
 
 Wyniki natywnego HTML zachowują URL źródła, czas pobrania i stan cache. Odczyt wiadomości zachowuje dokładne ID, autora, oryginalny zapis daty, edycje, granice kodu i cytatów oraz informacje o zakresie — gdy udostępnia je źródłowy układ strony. Nieznane daty, strefy czasowe i relacje odpowiedzi pozostają nieznane. Natywna kolejność jest płaska i chronologiczna; serwer nie wymyśla drzewa odpowiedzi.
 
