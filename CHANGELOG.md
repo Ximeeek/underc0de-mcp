@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 - 2026-12-06
+
+Added six preferred browser-free tools backed by the official read-only dashboard API: actual-content status, dated offline board context, topic windows, discussion/message reads with exact IDs and recoverable mixed source markup, and a bounded title scan. No browser, cookies, login, API key, solver or proxy service is required by these tools. The original 14 HTML/browser tools remain available unchanged.
+
+Discovered that the upstream API ignores native offsets and does not establish board filtering: different selectors, including an invalid ID, returned identical complete windows. Results preserve `requestedBoardId` only as provenance, keep `boardFilterVerified: false`, never multiply coverage across selectors, and do not claim complete topics. MIME base64/UTF-8 decoding, fixed read-only POST endpoints, byte/time/cache bounds, cooldowns and sanitized failures have offline regressions.
+
+Added `check-api`, `test:live:api`, an API-first research guide/prompt, and a sanitized real child-process acceptance report. The final live test passed 22 checks: 25 tool calls comprised 16 successes and nine expected rejections, with eight network requests and seven separately counted cache hits. Two distinct topic IDs returned distinct messages with matching opening author/time metadata. No browser or browser profile was created. These bounded observations are not a 99% availability claim. See [API evidence](docs/official-api.md) and [live report](docs/public-api-validation.json).
 
 Fixed Windows short-path compatibility for optional checkpoints: ordinary 8.3 directory aliases are accepted while real symlink/junction ancestors remain rejected. A dedicated regression reproduces the path form used by Windows CI runners.
 

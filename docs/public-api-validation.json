@@ -1,0 +1,239 @@
+{
+  "checkedAt": "2026-12-06T12:26:49.414Z",
+  "result": "passed",
+  "transport": "real_child_process_stdio",
+  "browserEndpointIntentionallyUnavailable": true,
+  "passed": 22,
+  "skipped": 0,
+  "notRun": 0,
+  "toolCalls": 25,
+  "successfulToolCalls": 16,
+  "expectedRejectedToolCalls": 9,
+  "unexpectedToolErrors": 0,
+  "apiActivity": {
+    "networkRequests": 8,
+    "cacheHits": 7,
+    "coalescedReads": 0
+  },
+  "cacheTtlMsForSmoke": 300000,
+  "requestIntervalMs": 1500,
+  "stderrBytes": 0,
+  "reportContainsPostText": false,
+  "statisticalReliabilityEstimate": null,
+  "coverage": {
+    "exhaustive": false,
+    "completeTopic": false,
+    "nativePaginationSupported": false,
+    "nativeFullTextSearch": false,
+    "apiToolsExercised": 6
+  },
+  "checks": [
+    {
+      "name": "real stdio initialization discovers all six browser-free tools",
+      "status": "passed",
+      "metadata": {
+        "tools": 20,
+        "apiTools": 6
+      }
+    },
+    {
+      "name": "API status verifies real topic data with an unusable browser endpoint",
+      "status": "passed",
+      "metadata": {
+        "sampleTopicId": 56269,
+        "cacheHit": false,
+        "httpStatus": 200,
+        "transport": "official_api"
+      }
+    },
+    {
+      "name": "offline catalog is explicitly distinguished from live directory discovery",
+      "status": "passed",
+      "metadata": {
+        "catalogBoards": 9,
+        "liveDirectory": false
+      }
+    },
+    {
+      "name": "read a bounded real topic window without inventing board membership",
+      "status": "passed",
+      "metadata": {
+        "requestedBoardId": 205,
+        "topics": 5,
+        "sampleTopicId": 56269,
+        "boardFilterVerified": false,
+        "cacheHit": false,
+        "httpStatus": 200,
+        "transport": "official_api"
+      }
+    },
+    {
+      "name": "a different selector remains request provenance rather than a second verified board",
+      "status": "passed",
+      "metadata": {
+        "topics": 5,
+        "sameWindowAsDefault": true,
+        "boardFilterVerified": false,
+        "cacheHit": false,
+        "httpStatus": 200,
+        "transport": "official_api"
+      }
+    },
+    {
+      "name": "read original mixed source markup from a dynamically discovered topic",
+      "status": "passed",
+      "metadata": {
+        "messages": 3,
+        "topicId": 56269,
+        "completeTopic": false,
+        "cacheHit": false,
+        "httpStatus": 200,
+        "transport": "official_api"
+      }
+    },
+    {
+      "name": "cross-check API opening-post author and timestamp against listing metadata",
+      "status": "passed",
+      "metadata": {
+        "sameOriginalAuthorAndTimestamp": true
+      }
+    },
+    {
+      "name": "a second topic ID addresses a distinct discussion and matching opening metadata",
+      "status": "passed",
+      "metadata": {
+        "topicId": 56430,
+        "firstMessageId": 169406,
+        "distinctDiscussionVerified": true,
+        "cacheHit": false,
+        "httpStatus": 200,
+        "transport": "official_api"
+      }
+    },
+    {
+      "name": "exact post lookup preserves the discovered message ID and permalink",
+      "status": "passed",
+      "metadata": {
+        "messageId": 169212,
+        "exactMessageVerified": true,
+        "cacheHit": true,
+        "httpStatus": 200,
+        "transport": "official_api"
+      }
+    },
+    {
+      "name": "recover the next original-markup character window without changing message",
+      "status": "passed",
+      "metadata": {
+        "contentOffset": 100,
+        "returnedCharacters": 100,
+        "cacheHit": true,
+        "httpStatus": 200,
+        "transport": "official_api"
+      }
+    },
+    {
+      "name": "an enlarged prefix retains the previously observed beginning without claiming pagination",
+      "status": "passed",
+      "metadata": {
+        "messages": 3,
+        "cacheHit": false,
+        "httpStatus": 200,
+        "transport": "official_api"
+      }
+    },
+    {
+      "name": "positive title search finds a live candidate inside its declared window",
+      "status": "passed",
+      "metadata": {
+        "results": 1,
+        "topicsScanned": 5,
+        "cacheHit": true
+      }
+    },
+    {
+      "name": "advanced SSRF OAuth IDOR JWT title research scans one attributable window",
+      "status": "passed",
+      "metadata": {
+        "apiWindows": 1,
+        "topicsScanned": 100,
+        "matches": 2,
+        "titleOnly": true,
+        "boardFilterVerified": false
+      }
+    },
+    {
+      "name": "zero-match title scan is not reported as an exhaustive forum result",
+      "status": "passed",
+      "metadata": {
+        "matches": 0,
+        "exhaustive": false
+      }
+    },
+    {
+      "name": "cache reuse preserves original fetch time and is distinguished from a fresh network read",
+      "status": "passed",
+      "metadata": {
+        "cachedRead": true,
+        "freshRead": true
+      }
+    },
+    {
+      "name": "API rejects native offsets and unsupported hosts rather than returning a wrong page",
+      "status": "passed",
+      "metadata": {
+        "controlledRejections": 3,
+        "networkRequired": false
+      }
+    },
+    {
+      "name": "exact message conflict is rejected before an API request",
+      "status": "passed",
+      "metadata": {
+        "controlledRejections": 1,
+        "networkRequired": false
+      }
+    },
+    {
+      "name": "a message from another real topic is never substituted for an exact lookup",
+      "status": "passed",
+      "metadata": {
+        "controlledRejections": 1,
+        "networkRequired": false
+      }
+    },
+    {
+      "name": "MCP schemas enforce prefix result and title-query bounds",
+      "status": "passed",
+      "metadata": {
+        "controlledRejections": 4,
+        "networkRequired": false
+      }
+    },
+    {
+      "name": "API diagnostics count network reads separately from cache hits",
+      "status": "passed",
+      "metadata": {
+        "networkRequests": 8,
+        "cacheHits": 7,
+        "coalescedReads": 0
+      }
+    },
+    {
+      "name": "all research calls leave the browser unstarted and its directory absent",
+      "status": "passed",
+      "metadata": {
+        "browserStarted": false,
+        "browserDirectoryCreated": false,
+        "stderrBytes": 0
+      }
+    },
+    {
+      "name": "stdio disconnect leaves no browser profile or session lock",
+      "status": "passed",
+      "metadata": {
+        "browserDirectoryCreated": false
+      }
+    }
+  ]
+}

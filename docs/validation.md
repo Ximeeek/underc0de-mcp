@@ -2,7 +2,19 @@
 
 Observation date: **2026-12-06**. These are independent project observations, not statements issued by Underc0de.
 
-## Local acceptance
+## Current browser-free API acceptance
+
+Version 0.2.0 adds six API tools, bringing discovery to 20 tools. The [final real stdio report](public-api-validation.json) passes **22 checks**, with **25 tool calls: 16 successful and nine intentionally rejected**. API diagnostics count **eight network requests and seven cache hits** separately; one cached request belongs to the expected cross-topic message rejection. There were zero unexpected tool errors and no stderr diagnostics. An intentionally unusable CDP endpoint remained unused: no browser or browser profile was created.
+
+The test reads two independently addressed topics, compares opening author/time metadata with the list, verifies exact message selection and a second source-markup window, enlarges a prefix without claiming pagination, and searches one 100-title API window. A live selector comparison and a synthetic regression prevent repeated upstream windows from becoming false board membership or independent coverage. See [the official API contract and its limitations](official-api.md). API success does not establish native HTML/RSS availability, exhaustive research or a statistical availability estimate.
+
+## Current local acceptance
+
+**199 offline tests passed**, with no failures or skipped tests, after the API integration and review. TypeScript checking, compilation and `check-api` also passed. The CLI content check returned HTTP 200 topic evidence while its configured browser endpoint was intentionally unusable. The production dependency audit reported zero vulnerabilities. The package dry run includes `dist/public-api.js` and excludes browser profiles, cookies, session locks and checkpoints.
+
+The additional API regressions cover strict MIME base64/UTF-8, IDs/UTC dates, exact selection, original mixed source-markup recovery, unverified board scope, bounded title search, cache/coalescing, cooldowns, fixed anonymous POSTs, redirects, response-byte caps and timeouts even when a mocked transport ignores abort. Unsupported HTTP success statuses are never relabeled as HTTP 200 evidence. An offline early-failure stdio run also verified that the acceptance reporter counts only one exercised API tool and leaves 19 checks `not_run`, rather than claiming all six API tools were covered after an interruption. The published successful report remains the separate, actual-content run above.
+
+## Historical browser-session acceptance
 
 **163 offline tests passed**, with no failures or skipped tests, on Windows with Node.js 24.18.1. The initial release passed 136; the session-reliability follow-up adds 27 checks. The suite exercises fixed-origin URL validation, response budgets/timeouts/redirects/cooldowns, memory bounds, browser ownership and cleanup, optional runtime isolation, parser semantics on **synthetic** fixtures, content windows and real child-process stdio MCP clients. Protocol checks discover all 14 tools, the resource and prompt without network access or browser startup.
 

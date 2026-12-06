@@ -2,7 +2,9 @@
 
 Verification date: **2026-12-06 (UTC)**.
 
-Follow-up: [session reliability investigation](session-reliability.md) documents the comparison with the sibling MCP, official Cloudflare/Playwright sources, client fixes and the currently unavailable configured browser endpoint. Earlier live results below remain historical evidence, not a claim about the current browser connection.
+**Later API result:** the [official dashboard read API](official-api.md) returned actual topic/message data after including the required `board`/`topic` fields. The [browser-free MCP acceptance](public-api-validation.json) passes without a browser. Board scope and native pagination remain unverified/unsupported; this is a separate access path, not a claim that browser challenges were eliminated.
+
+The [session reliability investigation](session-reliability.md) documents the sibling-MCP comparison and an earlier unavailable browser endpoint. Subsequent [Thorium](access-recovery-validation.json) and [Chrome](chrome-stable-validation.json) checks reached a real challenge. Older results below remain dated evidence for those individual paths.
 
 ## Historical direct HTTP observations
 

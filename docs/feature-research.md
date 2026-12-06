@@ -2,6 +2,8 @@
 
 Date: 2026-12-06. This document separates verified primary references, engineering choices and upstream unknowns. It is not a claim of exhaustive forum research.
 
+**Subsequent production finding:** read-oriented calls with the required `board`/`topic` fields now provide actual API topics/messages. Earlier requests below without `board` were invalid-input observations, not proof that the API could not serve content. See [the measured contract](official-api.md) and [final browser-free stdio acceptance](public-api-validation.json). The API's board filter and pagination must not be assumed; the new tools explicitly retain unknown scope and bounded prefixes.
+
 ## Evidence available
 
 Direct requests from the development environment to Underc0de returned an HTTP 403 Cloudflare challenge. That proves a limitation of this access path; it does not prove that Underc0de has no public posts or that a normal browser can never read them. These were the initial transport observations. Later, an explicitly authorized attachment to the operator's ordinary Thorium session returned real native forum DOM. See [access-research.md](access-research.md) for both the historical route matrix and the current session-specific evidence. Numeric board IDs, native search behavior and site-specific AI features must not be invented from another SMF forum or from an unreturned search result.

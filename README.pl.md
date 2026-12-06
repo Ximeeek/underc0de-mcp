@@ -2,19 +2,19 @@
 
 [![CI](https://github.com/Ximeeek/underc0de-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/Ximeeek/underc0de-mcp/actions/workflows/ci.yml)
 
-[English](README.md) · [Badania dostępu](docs/access-research.md) · [Uzasadnienie funkcji](docs/feature-research.md)
+[English](README.md) · [Oficjalne API](docs/official-api.md) · [Walidacja API](docs/public-api-validation.json) · [Badania dostępu](docs/access-research.md) · [Uzasadnienie funkcji](docs/feature-research.md)
 
-Serwer Model Context Protocol do odczytu publicznego forum Underc0de i badań nad bezpieczeństwem aplikacji webowych. TypeScript, Node.js 22+, transport stdio, ustrukturyzowane wyniki i dokładne odnośniki do źródeł. Treść forum jest odczytywana na żywo; projekt nie utrzymuje lokalnej bazy postów ani cyklicznego crawlera.
+Serwer Model Context Protocol do odczytu publicznego forum Underc0de i badań nad bezpieczeństwem aplikacji webowych. TypeScript, Node.js 22+, transport stdio, ustrukturyzowane wyniki i dokładne odnośniki do źródeł. **Zacznij od narzędzi publicznego API dashboardu Underc0de, które nie wymagają przeglądarki.** Natywne narzędzia HTML i sesji pozostają dostępne osobno. Treść forum jest odczytywana na żywo; projekt nie utrzymuje lokalnej bazy postów ani cyklicznego crawlera.
 
-**Potwierdzone 6 grudnia 2026 r.:** rzeczywisty klient MCP przez stdio odkrył 75 publicznych działów oraz odczytał listy tematów, natywną paginację, dokładne posty, dalsze fragmenty treści, referencje, wyniki ograniczonego wyszukiwania tytułów i RSS przez jawnie podłączoną sesję Thorium. Pełnotekstowe wyszukiwanie gościa wymaga osobnej ręcznej weryfikacji i zwraca `SEARCH_VERIFICATION_REQUIRED`; wyszukiwanie tytułów pozostaje dostępne. Bezpośrednie HTTP i pierwsze próby ze świeżymi profilami otrzymywały challenge Cloudflare. Zobacz [raport testu live](docs/live-validation.json), [dowody dostępu](docs/access-research.md) i [uzasadnienie funkcji](docs/feature-research.md).
+**Aktualna walidacja API z 6 grudnia 2026 r.:** [rzeczywisty test MCP przez stdio](docs/public-api-validation.json) zaliczył **22 sprawdzenia** wszystkich sześciu narzędzi API przy celowo niedostępnym endpointcie przeglądarki: **25 wywołań narzędzi, 16 poprawnych wyników i dziewięć oczekiwanych odrzuceń**, bez nieoczekiwanych błędów. Liczniki transportu wykazały osiem żądań sieciowych i siedem trafień cache; nie jest to 25 niezależnych prób dostępności live. Dwa różne tematy zwróciły różne, zweryfikowane ID pierwszych wiadomości, a ograniczony skan 100 tytułów dał dwa dopasowania. Przeglądarka nie była potrzebna. Zobacz [kontrakt API i jego ograniczenia](docs/official-api.md).
 
-To niezależny klient, a nie oficjalna integracja Underc0de. Nie potrzebuje klucza API ani tokenu OAuth. Nie oznacza to gwarancji dostępu gościa do każdej strony lub wyszukiwarki.
+To niezależny klient, a nie oficjalna integracja Underc0de. Narzędzia API korzystają z dwóch stałych endpointów odczytu bez cookies, kluczy API, tokenów OAuth i profilu przeglądarki. UnknownCheats MCP, Camoufox ani Thorium nie są wymagane dla tej ścieżki. Nie oznacza to gwarancji obsługi każdej funkcji forum ani przyszłej dostępności usługi.
 
-**Najnowsza walidacja trwałości sesji:** 163 testy offline przechodzą. Bieżący test live jest zablokowany, ponieważ skonfigurowany lokalny endpoint przeglądarki nie odpowiada (`BROWSER_NOT_ATTACHABLE`); wcześniejsze udane odczyty pozostają zapisem historycznym. Zobacz [nowy raport](docs/session-reliability-validation.json) i [badanie sesji](docs/session-reliability.md).
+**Historyczne dowody HTML:** wcześniejsza jawnie podłączona sesja Thorium odkryła **75 publicznych pozycji katalogu** oraz odczytała listy, natywną paginację, dokładne wiadomości, kontynuacje treści, referencje, ograniczone wyniki tytułów działu i RSS. Pełnotekstowe wyszukiwanie gościa wymagało osobnej weryfikacji. Późniejsze próby przeglądarkowe otrzymywały challenge, a jeden test nie miał dostępnego skonfigurowanego lokalnego endpointu (`BROWSER_NOT_ATTACHABLE`). To datowane obserwacje ścieżki HTML i sesji, a nie aktualny ogólny wynik API. Zachowuj ten zakres podczas lektury [wcześniejszego testu HTML](docs/live-validation.json), [diagnostyki endpointu](docs/session-reliability-validation.json), [dowodów dostępu](docs/access-research.md) i [badania sesji](docs/session-reliability.md).
 
 ## Instalacja
 
-Wymagane są Node.js 22 lub nowszy i npm. Domyślny silnik przeglądarkowy potrzebuje zwykłej instalacji Google Chrome albo Microsoft Edge. `playwright-core` steruje tą przeglądarką; projekt nie pobiera własnej dystrybucji Chromium. Opcjonalny, osobno instalowany silnik Camoufox opisano niżej.
+Dla preferowanych narzędzi API wymagane są **Node.js 22 lub nowszy i npm. Przeglądarka nie jest potrzebna.** Opcjonalna ścieżka natywnego HTML przez przeglądarkę wymaga dodatkowo zwykłej instalacji Chrome/Edge albo osobno przygotowanego runtime Camoufox. `playwright-core` steruje tymi opcjonalnymi sesjami; projekt nie pobiera samoczynnie dystrybucji przeglądarki.
 
 ```sh
 git clone https://github.com/Ximeeek/underc0de-mcp.git
@@ -28,7 +28,7 @@ Instalacja odbywa się z kodu na GitHubie. Projekt nie został opublikowany w np
 
 ## Podłączenie klienta MCP
 
-Użyj bezpośredniego uruchomienia Node i bezwzględnej ścieżki do swojego checkoutu. Przykład pokazuje zaobserwowaną działającą ścieżkę: istniejącą lokalną przeglądarkę z rodziny Chromium, którą świadomie uruchomisz z portem debugowania na loopback według instrukcji niżej:
+Użyj bezpośredniego uruchomienia Node i bezwzględnej ścieżki do swojego checkoutu. Ta konfiguracja wystarcza dla narzędzi API; zacznij od `public_api_status`. Port debugowania, silnik i sesja przeglądarki są opcjonalnymi ustawieniami natywnego HTML, a nie wymaganiami API:
 
 ```json
 {
@@ -37,9 +37,6 @@ Użyj bezpośredniego uruchomienia Node i bezwzględnej ścieżki do swojego che
       "command": "node",
       "args": ["/absolute/path/to/underc0de-mcp/dist/cli.js", "serve"],
       "env": {
-        "UNDERC0DE_TRANSPORT": "browser",
-        "UNDERC0DE_CDP_ENDPOINT": "http://127.0.0.1:9222",
-        "UNDERC0DE_BROWSER_FETCH": "true",
         "UNDERC0DE_REQUEST_INTERVAL_MS": "1500"
       }
     }
@@ -49,11 +46,31 @@ Użyj bezpośredniego uruchomienia Node i bezwzględnej ścieżki do swojego che
 
 W Windowsie ukośniki `/` w ścieżce JSON pozwalają uniknąć podwajania `\`. Gotowy wzór: [mcp.example.json](mcp.example.json). Konfiguracje lokalne `*.local.json` są ignorowane przez Git. Instalacja i kompilacja nie zmieniają globalnej konfiguracji klientów MCP.
 
-Domyślną komendą jest `serve`. Protokół używa stdout, a diagnostyka stderr. Serwer nie otwiera endpointu HTTP i nie wymaga hostowanej usługi.
+Domyślną komendą jest `serve`. Protokół używa stdout, a diagnostyka stderr. Serwer nie otwiera endpointu HTTP; nie trzeba hostować własnej usługi HTTP dla MCP.
 
-## Dostęp i ręczna weryfikacja
+## Preferowany odczyt API bez przeglądarki
 
-Ścieżkę dostępu wybiera `UNDERC0DE_TRANSPORT`:
+Sprawdź rzeczywistą treść i przetestuj narzędzia API przez prawdziwego klienta MCP:
+
+```sh
+node dist/cli.js check-api
+npm run test:live:api
+```
+
+Narzędzia API wywołują wyłącznie `https://api.underc0de.net/api/v1/forum/list` i `/replies`. Nie uruchamiają przeglądarki, nie przenoszą cookies, nie logują konta i nie przełączają się automatycznie na HTML po błędzie. Nie ma automatycznych ponowień żądań API.
+
+**Przed interpretacją wyników przeczytaj metadane zakresu:**
+
+- **Filtrowanie działu nie jest potwierdzone.** Różne wartości `board`, również nieistniejące ID, zwróciły identyczne całe okna. `requestedBoardId` zapisuje wysłany parametr, a nie przynależność tematu. Wyniki podają `boardFilterVerified: false`. `api_board_catalog` to lokalny katalog dziewięciu wcześniej zaobserwowanych natywnych ID, a nie aktualny katalog pobrany przez API.
+- `prefixLimit` wybiera pierwsze **1-100** zwróconych wierszy. API nie stosowało `start`, `offset` ani `page` i nie udostępnia potwierdzonej liczby wszystkich wyników, natywnej kontynuacji ani kompletności tematu. Większy prefiks pokrywa się z wcześniejszym; krótka odpowiedź nie dowodzi kompletności.
+- `search_api_titles` skanuje **jedno ograniczone okno tytułów**. Nie przeszukuje treści postów, nie zapewnia natywnego full-text i nie ustala korpusu konkretnego działu ani całego forum. Zmiana niezweryfikowanego selektora nie tworzy niezależnego pokrycia kolejnych działów.
+- Odczyt dokładnej wiadomości sprawdza żądane ID w pobranym prefiksie. Treść zachowuje zdekodowane `mixed_smf_markup`; dalsze fragmenty odzyskasz przez `read_api_post` i zwrócony `nextContentOffset`. Daty API pochodzą z sekund Unix; ten format odpowiedzi nie udostępnia oznaczeń generowania przez AI.
+
+Zobacz [kontrakt, źródła i workflow badawczy](docs/official-api.md) oraz [aktualny raport walidacji zawierający wyłącznie metadane](docs/public-api-validation.json). Zaliczenie ograniczonego testu akceptacyjnego nie jest gwarancją 99% niezawodności.
+
+## Opcjonalny natywny HTML i ręczna weryfikacja
+
+Poniższe ustawienia i instrukcje przeglądarkowe dotyczą natywnych narzędzi HTML i sesji. Nie są wymagane przez sześć narzędzi API. `UNDERC0DE_TRANSPORT` wybiera wyłącznie ścieżkę dostępu HTML:
 
 | Wartość | Działanie |
 | --- | --- |
@@ -109,7 +126,7 @@ Zwykły fetch w tym samym originie oraz ręczna weryfikacja działają bez stale
 
 Opcjonalny `session-checkpoint.json` w `UNDERC0DE_DATA_DIR` zachowuje odstępy żądań, Retry-After, kanoniczne publiczne adresy dokumentów i metadane statusu odpowiedzi. Nie zawiera cookies, nagłówków, tokenów formularzy ani treści forum. Zamiast endpointu przeglądarki zapisuje identyfikator SHA-256; status dokumentu odtwarza tylko przy zgodnym URL i `performance.timeOrigin`. Odczyt ma limit 16 KiB; błędne lub niedopasowane dane są ignorowane. Nieudany zapis atomowy nie blokuje odczytu forum, a obserwacja metadanych ma limit 500 ms. Checkpoint pozostaje poza Gitem i paczką.
 
-Serwis może ponownie zażądać weryfikacji mimo wcześniejszego poprawnego dostępu. Klient nie przedłuża ustawień dostępu operatora i nie gwarantuje braku kolejnych challenge. Nie ponawiaj ich w pętli ani nie wymieniaj działającego profilu. Trwały interfejs maszynowy wymaga API operatora lub jawnie zatwierdzonych zasad dostępu. [Badanie trwałości sesji](docs/session-reliability.md) podaje źródła, różnice implementacyjne i granice bieżącej walidacji.
+Serwis może ponownie zażądać weryfikacji mimo wcześniejszego poprawnego dostępu HTML. Klient nie przedłuża ustawień dostępu operatora i nie gwarantuje braku kolejnych challenge. Nie ponawiaj ich w pętli ani nie wymieniaj działającego profilu. Dla obsługiwanego odczytu bez przeglądarki preferuj osobne [narzędzia publicznego API](docs/official-api.md); ich zakres i dostępność są odrębne od dopuszczenia sesji przeglądarkowej. [Badanie trwałości sesji](docs/session-reliability.md) zachowuje historyczne wyniki przeglądarkowe i ograniczenia implementacji.
 
 ## Opcjonalny runtime Camoufox
 
@@ -142,11 +159,24 @@ Camoufox używa osobnego `camoufox-profile` w katalogu danych. Kontekst zamyka s
 
 ## Narzędzia
 
-Serwer udostępnia **14 narzędzi**. Operacje na forum wykonują ograniczony odczyt. Narzędzia sesji sterują lokalną przeglądarką i nie publikują, nie edytują ani nie wysyłają wiadomości na forum.
+Serwer udostępnia **20 narzędzi: sześć API oraz dotychczasowe 14 narzędzi natywnego HTML, sesji i planowania badań**. Operacje na forum wykonują ograniczony odczyt. Narzędzia sesji sterują lokalną przeglądarką i nie publikują, nie edytują ani nie wysyłają wiadomości na forum.
+
+### Preferowane narzędzia API
 
 | Narzędzie | Zastosowanie |
 | --- | --- |
-| `forum_status` | Sprawdza rzeczywisty dostęp i podaje transport, odstępy, cache i ograniczenia. |
+| `public_api_status` | Potwierdza rzeczywiste dane tematów z API bez przeglądarki; nie weryfikuje filtra działu, katalogu ani kompletnych dyskusji. |
+| `api_board_catalog` | Zwraca lokalnie dziewięć datowanych, wybranych natywnych ID; nie jest aktualnym katalogiem ani dowodem działania selektorów API. |
+| `list_api_topics` | Czyta jeden prefiks API z autorami oraz datami pierwszej i ostatniej aktywności; `requestedBoardId` to tylko parametr źródłowy, a `boardFilterVerified` pozostaje false. |
+| `read_api_topic` | Czyta ograniczony prefiks wiadomości z dokładnymi ID, autorami, datami UTC i oryginalnym mieszanym markupem SMF. |
+| `read_api_post` | Weryfikuje dokładną wiadomość w prefiksie i odzyskuje jej markup przez `contentOffset`; brak wiadomości w oknie nie dowodzi usunięcia. |
+| `search_api_titles` | Przeszukuje jedno ograniczone okno tytułów API, ignorując wielkość liter i akcenty, z trybem all/any; bez natywnego full-text i potwierdzonego zakresu działu. |
+
+### Natywny HTML, sesje i planowanie
+
+| Narzędzie | Zastosowanie |
+| --- | --- |
+| `forum_status` | Sprawdza natywny HTML i podaje transport, odstępy, cache i ograniczenia. Dostęp API ma własne `public_api_status`. |
 | `list_boards` | Odczytuje aktualne działy, identyfikatory i hierarchię. Ocena przydatności po nazwie jest redakcyjną wskazówką. |
 | `list_topics` | Odczytuje jedną stronę działu i kontynuację. Data ostatniej odpowiedzi nie jest datą otwarcia tematu. |
 | `search_board_titles` | Szuka tytułów na 1-3 stronach jednego działu; jawnie ograniczona alternatywa, gdy natywne wyszukiwanie gościa wymaga weryfikacji. |
@@ -163,20 +193,22 @@ Serwer udostępnia **14 narzędzi**. Operacje na forum wykonują ograniczony odc
 
 Zasób: `underc0de://research-guide`. Prompt: `research_topic`.
 
-Aktualny schemat parametrów odczytaj z listy narzędzi klienta MCP. Planner nie wykonuje wyszukiwania, nie stwierdza istnienia podatności i nie udaje odkrycia działów. Wybrany katalog działów pochodzi z rzeczywistego DOM strony głównej z 6 grudnia 2026 r. i ma jawną datę. `discoveryRequired` nadal wynosi true: przed użyciem filtrów potwierdź aktualne ID, nazwy i dostęp przez `list_boards`. Priorytety są oceną redakcyjną, a identyfikatory innego forum nie pasują automatycznie do Underc0de.
+Aktualny schemat parametrów odczytaj z listy narzędzi klienta MCP. Planner nie wykonuje wyszukiwania, nie stwierdza istnienia podatności i nie udaje odkrycia działów. Wybrany katalog działów pochodzi z rzeczywistego DOM strony głównej z 6 grudnia 2026 r. i ma jawną datę. `discoveryRequired` nadal wynosi true: przed użyciem natywnych filtrów potwierdź aktualne ID, nazwy i dostęp HTML przez `list_boards`. Katalog API nie potwierdza obecnej przynależności tematów ani nie naprawia niezweryfikowanego selektora działu. Priorytety są oceną redakcyjną, a identyfikatory innego forum nie pasują automatycznie do Underc0de.
 
 ## Praca badawcza
 
-1. Sprawdź `forum_status`; w razie potrzeby przejdź ręczny krok w przeglądarce i sprawdź ponownie.
-2. Odkryj aktualne działy przez `list_boards`. `research_plan` służy do doboru słownictwa, a nie do odczytu wyników.
-3. Zaobserwowany formularz wyszukiwania gościa wymaga pytania weryfikacyjnego/CAPTCHA. `search_forum` sprawdza ten formularz i w takim stanie kończy się `SEARCH_VERIFICATION_REQUIRED` przed wysłaniem zapytania. `search_board_titles` pozwala ograniczenie przejrzeć tytuły jednego potwierdzonego działu. Zacznij od jednej strony, zachowuj metadane zakresu i świadomie kontynuuj przez `nextBoardOffset`. Nie przeszukuje to treści postów ani całego forum.
-4. Czytaj dokładne wiadomości przez `read_topic` i `read_post`. Kontynuuj według zwróconych offsetów; pierwsza strona nie musi zawierać całego tematu.
-5. Porównuj sprzeczne wypowiedzi przez `read_topics` i zachowuj źródła linków lub kodu przez `extract_references`.
-6. Weryfikuj wersje, warunki wstępne i deklarowany wpływ w aktualnej dokumentacji OWASP, PortSwigger, MDN i producentów. Oddzielaj twierdzenia społeczności, niezależnie potwierdzone fakty i hipotezy.
+1. Zacznij od `public_api_status`, które sprawdza rzeczywistą treść API bez przeglądarki. `research_plan` służy do doboru hiszpańskiego i angielskiego słownictwa, a nie do odkrywania wyników.
+2. Wywołaj `list_api_topics` albo `search_api_titles` z celowo dobranym limitem prefiksu. Katalog to datowana wskazówka do natywnej nawigacji; `requestedBoardId` nie ustala przynależności zwróconych wierszy do tego działu.
+3. Przy zaawansowanych badaniach SSRF/OAuth/IDOR wykonuj osobne warianty tytułów, np. `SSRF`, `OAuth OIDC` i `IDOR BOLA`, z `match: any`, gdy jest przydatne. Przeglądają one jedno zwrócone okno tytułów, a nie treść postów lub niezależne korpusy działów.
+4. Czytaj dyskusje przez `read_api_topic`, następnie zweryfikuj istotną dokładną wiadomość przez `read_api_post`. Odzyskaj zwrócone kontynuacje treści i zachowaj permalink wiadomości, źródło API, autora i pierwotną datę. Pełne odzyskanie jednej wiadomości nie oznacza kompletnego wątku.
+5. Porównuj sprzeczne odpowiedzi i różne dyskusje. Weryfikuj wersje, warunki wstępne, granice tenantów i tożsamości oraz deklarowany wpływ w aktualnej dokumentacji OWASP, PortSwigger, MDN i producentów. Oddzielaj twierdzenia forum, potwierdzone fakty i hipotezy; fragmenty kodu pozostają nieaktywne.
+6. Gdy potrzebne są natywne odkrywanie działów, paginacja, RSS albo oznaczenia źródłowe, osobno sprawdź `forum_status` i użyj narzędzi HTML. `list_boards` odkrywa aktualne działy; `read_topic`, `read_post`, `read_topics` i `extract_references` zachowują kontrakty HTML. Natywne wyszukiwanie może wymagać ręcznej weryfikacji; `search_board_titles` jest ograniczoną alternatywą tytułową po uzyskaniu czytelnego HTML.
 
 Planner obejmuje typowe rodziny podatności webowych, autoryzację API, logikę biznesową i wyścigi, rekonesans oraz raportowanie. [Uzasadnienie funkcji](docs/feature-research.md) wyjaśnia wybór i podaje źródła. Nie jest to zapewnienie, że na forum istnieją zweryfikowane materiały o każdym z tych obszarów.
 
-## Ograniczenia wyszukiwania: weryfikacja i skan tytułów
+## Ograniczenia natywnego wyszukiwania HTML: weryfikacja i tytuły
+
+Ta sekcja dotyczy `search_forum` i `search_board_titles`. Preferowane `search_api_titles`, działające bez przeglądarki, ma opisany wyżej osobny kontrakt jednego okna i niezweryfikowanego zakresu działu.
 
 Rzeczywisty formularz gościa z 6 grudnia 2026 r. zawierał pytanie weryfikacyjne/CAPTCHA (`search_vv[q][4]`). Zwykła próba wyszukiwania operatora bez weryfikacji zwróciła błędy formularza. Serwer nie rozwiązuje tego kroku. `search_forum` najpierw odczytuje `action=search`; gdy weryfikacja jest wymagana, zwraca `SEARCH_VERIFICATION_REQUIRED` i `suggestedTool: search_board_titles` **przed wysłaniem jakiegokolwiek natywnego zapytania**. Działający odczyt forum nie oznacza dostępu do jego wyszukiwarki.
 
@@ -202,21 +234,23 @@ Brak wyników oznacza brak dopasowanych **tytułów w przeczytanym zakresie**. N
 
 ## Wyniki i pochodzenie
 
-Wyniki zachowują URL źródła, czas pobrania i stan cache. Odczyt wiadomości zachowuje dokładne ID, autora, oryginalny zapis daty, edycje, granice kodu i cytatów oraz informacje o zakresie — gdy udostępnia je źródłowy układ strony. Nieznane daty, strefy czasowe i relacje odpowiedzi pozostają nieznane. Kolejność jest płaska i chronologiczna; serwer nie wymyśla drzewa odpowiedzi.
+Wyniki API zachowują dokładny stały endpoint, parametry odczytu, czas pobrania i stan cache oraz natywne publiczne permalinki wiadomości. Tytuły i treść są dekodowane ze zweryfikowanego base64 UTF-8; body pozostaje oryginalnym `mixed_smf_markup`, a nie syntetycznym HTML. Daty pierwszej publikacji, późniejszej aktywności i edycji pozostają osobnymi wartościami UTC z sekund Unix. Przynależność do działu, rodzice odpowiedzi i oznaczenia AI nie są wymyślane. Zakres nadal jest niepełny, nawet po odzyskaniu każdego zwróconego znaku.
+
+Wyniki natywnego HTML zachowują URL źródła, czas pobrania i stan cache. Odczyt wiadomości zachowuje dokładne ID, autora, oryginalny zapis daty, edycje, granice kodu i cytatów oraz informacje o zakresie — gdy udostępnia je źródłowy układ strony. Nieznane daty, strefy czasowe i relacje odpowiedzi pozostają nieznane. Natywna kolejność jest płaska i chronologiczna; serwer nie wymyśla drzewa odpowiedzi.
 
 `fresh=true` pomija cache treści tego klienta i żąda rewalidacji. Forum lub kanał RSS mogą utrzymywać własny cache, więc czas pobrania nie gwarantuje natychmiastowej widoczności nowego wpisu. Zwykłe odłączenie stdio zwalnia blokadę sesji MCP i odłącza podłączoną przeglądarkę. Zastąpienie zamkniętej karty forum ponownie używa istniejącego połączenia z przeglądarką.
 
-Limity treści są jawne. `read_post` kontynuuje przez `body.coverage.nextContentOffset`, a `extract_references` ma osobną kontynuację referencji. Pokrycie stron i kompletność treści wiadomości to różne rzeczy. Nowa odpowiedź, tłumaczenie albo wygenerowane podsumowanie nie aktualizuje automatycznie dawnego twierdzenia. 6 grudnia 2026 r. potwierdzono rzeczywiste oznaczenia AI: bezpośrednie dziecko wiadomości `.inner > .u0ia-tag` oraz znaczek tytułu działu `.u0ia-chip[title="Generado por IA"]`. Parser zwraca `labeled_ai` dla odpowiedniego jawnego oznaczenia źródła; brak znacznika oznacza `unknown`, nigdy zapewnienie o autorstwie człowieka. Podsumowania i treść pochodną zachowuj osobno i nie licz ich jako niezależnego potwierdzenia.
+Dla natywnego HTML limity treści są jawne. `read_post` kontynuuje przez `body.coverage.nextContentOffset`, a `extract_references` ma osobną kontynuację referencji. Pokrycie stron i kompletność treści wiadomości to różne rzeczy. Nowa odpowiedź, tłumaczenie albo wygenerowane podsumowanie nie aktualizuje automatycznie dawnego twierdzenia. 6 grudnia 2026 r. potwierdzono rzeczywiste oznaczenia AI: bezpośrednie dziecko wiadomości `.inner > .u0ia-tag` oraz znaczek tytułu działu `.u0ia-chip[title="Generado por IA"]`. Parser HTML zwraca `labeled_ai` dla odpowiedniego jawnego oznaczenia źródła; brak znacznika oznacza `unknown`, nigdy zapewnienie o autorstwie człowieka. Podsumowania i treść pochodną zachowuj osobno i nie licz ich jako niezależnego potwierdzenia.
 
 Tytuły, nazwy, cytaty, linki i kod to niezaufane dane zewnętrzne. Serwer nie wykonuje fragmentów kodu, nie pobiera załączników, nie odwiedza wyodrębnionych adresów zewnętrznych i nie testuje celów wspomnianych w postach. Źródła pierwotne w planach są redakcyjnymi rekomendacjami; planner ich nie pobiera.
 
 ## Konfiguracja i limity
 
-Zmienne są odczytywane ze środowiska procesu. Pliki `.env` **nie są ładowane automatycznie**; [.env.example](.env.example) jest dokumentacją. Klucze API, tokeny OAuth i hasła forum nie należą do publicznej konfiguracji.
+Zmienne są odczytywane ze środowiska procesu. Pliki `.env` **nie są ładowane automatycznie**; [.env.example](.env.example) jest dokumentacją. Klucze API, tokeny OAuth i hasła forum nie należą do publicznej konfiguracji. Narzędzia API współdzielą ustawienia odstępów, timeout, budżetów odpowiedzi/cache i opisowy User-Agent. Ustawienia przeglądarki i podłączenia dotyczą wyłącznie natywnych sesji HTML; `UNDERC0DE_TRANSPORT` nie przekierowuje narzędzi API. API nie wykonuje automatycznych ponowień.
 
 | Ustawienie | Domyślnie |
 | --- | --- |
-| `UNDERC0DE_TRANSPORT` | `auto` |
+| `UNDERC0DE_TRANSPORT` | `auto`; wyłącznie natywne narzędzia HTML |
 | `UNDERC0DE_CDP_ENDPOINT` | Nieustawione; jawny lokalny endpoint, np. `http://127.0.0.1:9222` |
 | `UNDERC0DE_ATTACH_PROFILE_DIR` | Nieustawione; alternatywny istniejący katalog z `DevToolsActivePort` |
 | `UNDERC0DE_BROWSER_FETCH` | `true`; obsługiwany fetch sesji w tym samym originie |
@@ -228,16 +262,16 @@ Zmienne są odczytywane ze środowiska procesu. Pliki `.env` **nie są ładowane
 | `UNDERC0DE_HEADLESS` | `true` |
 | `UNDERC0DE_KEEP_BROWSER_ALIVE` | `true` dla Chromium; wymagane `false` dla Camoufox |
 | `UNDERC0DE_REQUEST_INTERVAL_MS` | `1500` |
-| `UNDERC0DE_TIMEOUT_MS` | `20000` na próbę HTTP/nawigację przeglądarki |
+| `UNDERC0DE_TIMEOUT_MS` | `20000` na żądanie API/HTTP lub nawigację przeglądarki |
 | `UNDERC0DE_BROWSER_START_TIMEOUT_MS` | `20000` |
 | `UNDERC0DE_CHALLENGE_WAIT_MS` | `5000`; tylko obserwacja, bez automatycznego rozwiązywania |
 | `UNDERC0DE_CACHE_TTL_MS` | `30000` |
 | `UNDERC0DE_MAX_CACHE_ENTRIES` | `100` |
-| `UNDERC0DE_MAX_RETRIES` | `1` |
+| `UNDERC0DE_MAX_RETRIES` | `1` dla natywnego HTTP; brak automatycznych ponowień API |
 | `UNDERC0DE_MAX_RESPONSE_BYTES` | `4194304` — 4 MiB |
 | `UNDERC0DE_USER_AGENT` | Opisowy User-Agent projektu dla odczytu HTTP |
 
-Każdy backend transportu ma cache tylko w pamięci z limitem 32 MiB serializowanego UTF-8, czyli najwyżej 64 MiB łącznie dla HTTP i przeglądarki; narzut sterty JavaScript jest dodatkowy. Adapter nie dodaje trzeciego cache treści. Kolejka przyjmuje najwyżej 32 różne oczekujące odczyty. Cache nie jest trwałą bazą forum, a trwałość profilu i sesji jest odrębna. Limit bajtów przeglądarki dotyczy zwróconego DOM albo XML, nie całego ruchu i pamięci wewnętrznej przeglądarki. Opcjonalny wrapper Camoufox sprawdza przygotowany model przed startem i wyłącza domyślne dodatki; jego fetch uruchom wcześniej poza MCP.
+Klient API i każdy backend natywnego HTML mają osobne cache tylko w pamięci, każdy z limitem 32 MiB serializowanego UTF-8; narzut sterty JavaScript jest dodatkowy. Adapter HTML nie dodaje kolejnego cache treści. Każdy backend ogranicza liczbę różnych oczekujących odczytów do 32. Cache nie jest trwałą bazą forum, a trwałość profilu i sesji jest odrębna. Limit bajtów przeglądarki dotyczy zwróconego DOM albo XML, nie całego ruchu i pamięci wewnętrznej przeglądarki. Opcjonalny wrapper Camoufox sprawdza przygotowany model przed startem i wyłącza domyślne dodatki; jego fetch uruchom wcześniej poza MCP.
 
 Udany wynik JSON ma limit 250 000 znaków JavaScript. Pełna wiadomość MCP jest większa, ponieważ zawiera reprezentację tekstową i ustrukturyzowaną. Budżety wiadomości i całej strony mogą wcześniej skrócić treść; sprawdzaj metadane pominięć i obcięcia.
 
@@ -250,11 +284,13 @@ npm run check
 npm test
 npm run build
 node dist/cli.js doctor
-node dist/cli.js check
-npm run test:live
+node dist/cli.js check-api
+npm run test:live:api
 ```
 
-`doctor` sprawdza lokalną konfigurację i nie potwierdza sieci. `check` pobiera rzeczywistą treść strony. `test:live` wymaga osiągalnego, czytelnego forum i odpowiedniej sesji; nie może po cichu zastępować go fixture'ami ani kopią z wyszukiwarki. Testy offline korzystają z syntetycznych danych i niezależnie sprawdzają kontrakty.
+`doctor` sprawdza lokalną konfigurację i nie potwierdza sieci. `check-api` weryfikuje rzeczywiste dane tematów z publicznego API. `test:live:api` sprawdza sześć narzędzi API przez prawdziwego klienta MCP stdio, w tym ograniczone badania, dokładne wiadomości, odzyskiwanie treści, pochodzenie i oczekiwane odrzucenia. [Aktualny raport](docs/public-api-validation.json) oddziela odczyty sieciowe, trafienia cache i oczekiwane błędy; nie wyznacza procentu niezawodności.
+
+Dla opcjonalnej walidacji natywnego HTML uruchom `node dist/cli.js check` i `npm run test:live`. Te komendy wymagają własnego czytelnego stanu forum/sesji i mogą zgłosić challenge niezależnie od API. Żaden test live nie zastępuje strony fixture'ami ani kopią z wyszukiwarki. Testy offline korzystają z syntetycznych danych i niezależnie sprawdzają kontrakty.
 
 Wyniki oraz ograniczenia opisuje [docs/validation.md](docs/validation.md). Testy live są uruchamiane celowo, a nie jako cykliczny crawler. Zaliczone testy offline lub CI nie potwierdzają, że Cloudflare zaakceptuje inne środowisko.
 
