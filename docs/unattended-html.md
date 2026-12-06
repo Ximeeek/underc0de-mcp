@@ -41,13 +41,17 @@ node dist/cli.js check
 npm run test:live
 ```
 
-For lazy fallback, use `UNDERC0DE_TRANSPORT=auto` with the same solver URL. HTTP success stays HTTP. A typed HTTP challenge/access denial switches to the helper without first launching or waiting for the ordinary browser. Explicit `browser` mode can recover `CHALLENGE_REQUIRED` through the configured helper too. Without a configured helper, the original browser behavior remains unchanged. Explicit `http` mode never starts any helper or browser. API tools remain independent in every mode.
+For lazy fallback, use `UNDERC0DE_TRANSPORT=auto` with the same solver URL. HTTP success stays HTTP. A typed HTTP challenge/access denial switches to the helper without first launching or waiting for the ordinary browser. This is the recommended mode when an optional CDP endpoint is unavailable: a configured helper handles admission before that browser is needed. Restart the MCP connection to load the changed environment; an already-running process retains its old settings.
+
+Explicit `browser` mode can recover `CHALLENGE_REQUIRED` through the configured helper, but browser startup/attachment failures such as `BROWSER_NOT_ATTACHABLE` retain their explicit error. Selecting `browser` continues to require its configured browser to start or attach; it does not promise an automatic switch for every startup failure. Use `auto` plus the helper for unattended fallback, or `solver` to require the helper directly. Without a configured helper, the original browser behavior remains unchanged. Explicit `http` mode never starts any helper or browser. API tools remain independent in every mode.
 
 ## Data and resource handling
 
 Only the existing fixed-origin public read routes can reach the helper; no arbitrary URL, post operation, login, logout or download command is accepted. The only helper command sent is `request.get`. Each solve uses a temporary helper-owned browser, which FlareSolverr closes in its request cleanup. No shared user session is opened, copied or closed. The MCP never imports or returns helper cookies or raw driver errors.
 
 Reads serialize, respect the configured pacing and use bounded in-memory HTML caching. `fresh: true` bypasses that cache. Both the streamed JSON envelope and decoded UTF-8 HTML have byte limits; request headers, body reads and an unresponsive helper are covered by a real deadline. There are no infinite solve/retry loops. Missing helpers, failed solves, authentication requirements and rate limits remain typed failures. An unresolved challenge is never cached as forum data.
+
+Supported helper error envelopes are classified even when the helper returns HTTP 4xx/5xx: its known challenge deadline produces `HTML_SOLVER_TIMEOUT`, while other supported solve errors produce `HTML_SOLVER_FAILED`. Unreachable helpers, unsupported HTTP errors and non-JSON responses produce `HTML_SOLVER_UNAVAILABLE`; malformed protocol payloads remain explicit invalid-response errors. All diagnostic text is fixed and sanitized. A successful envelope carried by an HTTP error is never accepted as source evidence.
 
 Successful sources report `transport: "solver_html"`, the normalized native forum URL and retrieval time. FlareSolverr 3.x's Selenium backend hardcodes `solution.status = 200`, so the MCP reports **`httpStatus: null` and `httpStatusSource: "unknown"`**, rather than calling that synthetic value an observed forum response. `session_status.htmlSolver` reports configuration, queue/cache counts and request count without starting a browser. Actual content readiness must be checked with `forum_status`.
 
@@ -57,7 +61,7 @@ Native forum search verification is separate from the outer Cloudflare challenge
 
 Observed **2026-12-06** on the development machine: direct Node HTTP received HTTP 403 with `cf-mitigated: challenge`; a clean ordinary headless browser still returned `CHALLENGE_REQUIRED` after 30 seconds; a browser-impersonating HTTP trial also received the challenge. A clean FlareSolverr v3.5.2 temporary browser then returned the actual native directory in approximately **15.5 seconds**, with its Spanish forum title and real board containers, without an operator click, sign-in or pre-cleared personal profile. These are bounded live observations, not a permanent availability guarantee.
 
-The sibling `unknowcheats-mcp` implementation also waits for manual verification. Its session reuse was useful comparison material, but it did not contain an unattended challenge solver to transplant. Earlier manual-session reports remain historical records.
+The initial sibling `unknowcheats-mcp` comparison used its ordinary manual-verification session path. That project subsequently added its own optional unattended helper for public reads; its authenticated/stateful operations retain their separate browser requirements. Earlier manual-session reports remain historical records.
 
 The [real MCP stdio acceptance](html-solver-validation.json) passed **15 checks**, including 75 discovered directory entries, live board pagination, attributable topic/message reads, content continuations, references, bounded board-title search and RSS. Native guest full-text search returned its separate `SEARCH_VERIFICATION_REQUIRED` restriction; its continuation was skipped. There were no unrun checks or stderr diagnostics. No human verification or personal browser profile was used.
 

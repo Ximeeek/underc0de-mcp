@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Fixed research-audit findings F01/F10/F11/F12: native evidence truncation now shares Unicode scalar-boundary rules with API source windows; split continuation starts fail explicitly; prompt guidance recognizes HTTP/browser/solver availability; supported helper HTTP errors preserve sanitized timeout/failure semantics; and initialization, CLI and default User-Agent versions derive from the package manifest. Added reconstruction, aggregate-budget, metadata, stdio and helper-diagnostic regressions. See [repair details](docs/audit-remediation.md) and [operational configuration](docs/unattended-html.md).
+
 Added an unattended native-HTML transport through a configured loopback FlareSolverr-compatible helper. `UNDERC0DE_TRANSPORT=solver` reads rendered HTML directly; `auto` recovers HTTP admission failures through the helper when `UNDERC0DE_HTML_SOLVER_URL` is configured, without starting the normal browser or requiring `auth`. Explicit browser challenges can use the same fallback. API tools remain independent.
 
 Solver reads retain the native parsers and exact source citations with `solver_html` provenance. Requests are serialized, paced, byte/deadline/cache bounded and restricted to existing public forum read routes. Helper cookies, driver errors and synthetic Selenium HTTP status are not exposed as evidence. Each solve uses a temporary helper-owned browser. Added regression coverage, a pinned optional Compose deployment and an MCP configuration example.

@@ -1,0 +1,51 @@
+{
+  "recordedAt": "2026-12-06T17:40:22.858Z",
+  "package": "underc0de-mcp",
+  "version": "0.2.0",
+  "sourceHead": "e13ff4a",
+  "offline": {
+    "tests": 228,
+    "passed": 228,
+    "failed": 0,
+    "typecheck": "passed",
+    "build": "passed",
+    "productionAudit": {
+      "vulnerabilities": 0
+    },
+    "packageDryRun": {
+      "entryCount": 88,
+      "includesVersionModule": true,
+      "includesUnicodeModule": true
+    }
+  },
+  "helperReadiness": {
+    "checkedAt": "2026-12-06T17:40:22.835Z",
+    "httpStatus": 200,
+    "ready": true,
+    "version": "3.5.2"
+  },
+  "liveShortDeadline": {
+    "timestamp": null,
+    "timestampNote": "The preceding bounded live call did not emit an exact start/end timestamp; this is the later evidence-record timestamp.",
+    "configuredSolveTimeoutMs": 1000,
+    "observedElapsedMs": 6027,
+    "code": "HTML_SOLVER_TIMEOUT",
+    "message": "The unattended HTML read exceeded its deadline.",
+    "path": "outer_request_deadline",
+    "helperHttpErrorEnvelopeObserved": false
+  },
+  "supportedHelperEnvelopeRegression": {
+    "network": false,
+    "statuses": [
+      200,
+      400,
+      408,
+      500,
+      504
+    ],
+    "timeoutCode": "HTML_SOLVER_TIMEOUT",
+    "genericFailureCode": "HTML_SOLVER_FAILED",
+    "rawDiagnosticsReturned": false
+  },
+  "scope": "No claim of universal upstream admission or authenticated search success."
+}
