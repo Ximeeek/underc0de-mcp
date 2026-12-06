@@ -19,6 +19,8 @@ npm audit --omit=dev --audit-level=high
 
 The GitHub CI workflow runs the offline checks on Node.js 22 and 24 on Linux and Windows, with a separate production dependency audit. Those jobs do not connect to the operator's browser or read the forum. Local Windows results alone do not establish the result of a remote CI run.
 
+The separate `Manual anonymous HTTP acceptance` workflow runs only on explicit dispatch and probes anonymous HTTP from its GitHub runner. It has no operator browser/profile. Cloudflare can legitimately block that workflow; its outcome must not be substituted for local browser-session acceptance. No scheduled live crawler is enabled.
+
 ## Live stdio acceptance
 
 The actual child-process MCP acceptance run completed with **documented native guest-search restrictions**, using an explicitly attached Thorium session on loopback CDP and ordinary same-origin browser fetch. The operator manually completed the renewed Cloudflare verification before this run. The machine-readable [live report](live-validation.json) retains check outcomes, counts, timestamps, actual response statuses and transport evidence without post bodies or session data.

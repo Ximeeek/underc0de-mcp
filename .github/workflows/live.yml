@@ -1,0 +1,24 @@
+name: Manual anonymous HTTP acceptance
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      UNDERC0DE_TRANSPORT: http
+      UNDERC0DE_REQUEST_INTERVAL_MS: '1500'
+      UNDERC0DE_LIVE_REPORT: ${{ runner.temp }}/underc0de-live-validation.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run test:live
