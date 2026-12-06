@@ -50,7 +50,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const htmlSolverUrl = env.UNDERC0DE_HTML_SOLVER_URL?.trim() || undefined;
   if (htmlSolverUrl) validateHtmlSolverUrl(htmlSolverUrl);
   if (transport === 'solver' && !htmlSolverUrl) throw new ForumError('INVALID_CONFIG', 'UNDERC0DE_TRANSPORT=solver requires UNDERC0DE_HTML_SOLVER_URL.', { setting: 'UNDERC0DE_HTML_SOLVER_URL' });
-  const dataDir = env.UNDERC0DE_DATA_DIR?.trim() || path.join(homedir(), '.underc0de-mcp');
+  const dataDirInput = env.UNDERC0DE_DATA_DIR?.trim() || path.join(homedir(), '.underc0de-mcp');
+  if (!path.isAbsolute(dataDirInput) || /[\x00-\x1f\x7f]/.test(dataDirInput)) throw new ForumError('INVALID_CONFIG', 'UNDERC0DE_DATA_DIR must be an absolute local path without control characters.', { setting: 'UNDERC0DE_DATA_DIR' });
+  // Compare and reuse one canonical spelling, including Windows slash/dot variants.
+  const dataDir = path.resolve(dataDirInput);
   const chromePath = env.UNDERC0DE_CHROME_PATH?.trim() || undefined;
   const attachProfileDir = env.UNDERC0DE_ATTACH_PROFILE_DIR?.trim() || undefined;
   const cdpEndpoint = env.UNDERC0DE_CDP_ENDPOINT?.trim() || undefined;
@@ -70,7 +73,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     const relative = path.relative(path.resolve(attachProfileDir), path.resolve(dataDir));
     if (!relative || !relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative)) throw new ForumError('INVALID_CONFIG', 'UNDERC0DE_DATA_DIR must be outside the explicitly attached personal profile so MCP cannot write its lock into that profile.', { setting: 'UNDERC0DE_DATA_DIR' });
   }
-  if (path.parse(dataDir).root === path.resolve(dataDir)) throw new ForumError('INVALID_CONFIG', 'UNDERC0DE_DATA_DIR must be a dedicated directory, not a filesystem root.', { setting: 'UNDERC0DE_DATA_DIR' });
+  if (path.parse(dataDir).root === dataDir) throw new ForumError('INVALID_CONFIG', 'UNDERC0DE_DATA_DIR must be a dedicated directory, not a filesystem root.', { setting: 'UNDERC0DE_DATA_DIR' });
   const userAgent = env.UNDERC0DE_USER_AGENT?.trim() || `underc0de-mcp/${VERSION} (read-only public research)`;
   if (userAgent.length > 256 || /[\x00-\x1f\x7f]/.test(userAgent)) throw new ForumError('INVALID_CONFIG', 'UNDERC0DE_USER_AGENT must be at most 256 characters without control characters.', { setting: 'UNDERC0DE_USER_AGENT' });
   return {
@@ -87,7 +90,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     browserEngine: browserEngine as Config['browserEngine'],
     camoufoxRuntimeDir: path.resolve(camoufoxRuntimeDir),
     ...(camoufoxExecutable ? { camoufoxExecutable } : {}),
-    dataDir: path.resolve(dataDir),
+    dataDir,
     ...(chromePath ? { chromePath } : {}),
     ...(attachProfileDir ? { attachProfileDir: path.resolve(attachProfileDir) } : {}),
     ...(cdpEndpoint ? { cdpEndpoint } : {}),
