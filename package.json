@@ -25,7 +25,10 @@
     "docs",
     "mcp.example.json",
     ".env.example",
-    "mcp.thorium.example.json"
+    "mcp.thorium.example.json",
+    "mcp.solver.example.json",
+    "compose.html-solver.yaml",
+    "scripts/start-html-solver.ps1"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",

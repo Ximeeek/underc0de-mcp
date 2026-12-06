@@ -1,0 +1,182 @@
+{
+  "checkedAt": "2026-12-06T15:02:16.128Z",
+  "transport": "real_child_process_stdio",
+  "endpoint": "https://underc0de.org/foro/",
+  "result": "passed_with_restrictions",
+  "passed": 15,
+  "restricted": 1,
+  "skipped": 1,
+  "notRun": 0,
+  "coverage": {
+    "exhaustive": false,
+    "nativeSearch": "restricted",
+    "nativeRestrictionCountsAsSearchResult": false,
+    "boardTitleSearch": "bounded_live_titles_verified"
+  },
+  "cacheTtlMsForSmoke": 300000,
+  "requestIntervalMs": 1500,
+  "stderrBytes": 0,
+  "reportContainsPostText": false,
+  "checks": [
+    {
+      "name": "real child-process stdio initialization and tool discovery",
+      "status": "passed",
+      "metadata": {
+        "tools": 20
+      }
+    },
+    {
+      "name": "research resource prompt and explicitly offline plan",
+      "status": "passed",
+      "metadata": {
+        "curatedQueries": 9,
+        "liveFindings": false
+      }
+    },
+    {
+      "name": "actual live forum directory access",
+      "status": "passed",
+      "metadata": {
+        "publicBoards": 75,
+        "cacheHit": false,
+        "encoding": "utf-8",
+        "transport": "solver_html",
+        "httpStatus": null
+      }
+    },
+    {
+      "name": "live public board discovery without fixed fixture IDs",
+      "status": "passed",
+      "metadata": {
+        "publicBoards": 75,
+        "cacheHit": true,
+        "encoding": "utf-8",
+        "transport": "solver_html",
+        "httpStatus": null
+      }
+    },
+    {
+      "name": "browse one dynamically discovered nonempty board",
+      "status": "passed",
+      "metadata": {
+        "boardsAttempted": 1,
+        "topics": 40,
+        "nativeContinuation": true,
+        "cacheHit": false,
+        "encoding": "utf-8",
+        "transport": "solver_html",
+        "httpStatus": null
+      }
+    },
+    {
+      "name": "board continuation follows the returned native offset",
+      "status": "passed",
+      "metadata": {
+        "offset": 40,
+        "topics": 40,
+        "cacheHit": false,
+        "encoding": "utf-8",
+        "transport": "solver_html",
+        "httpStatus": null
+      }
+    },
+    {
+      "name": "read a dynamically discovered topic with attributable message IDs",
+      "status": "passed",
+      "metadata": {
+        "messages": 2,
+        "exactIdsAvailable": true,
+        "completeTopic": true,
+        "cacheHit": false,
+        "encoding": "utf-8",
+        "transport": "solver_html",
+        "httpStatus": null
+      }
+    },
+    {
+      "name": "verify the exact message returned by the live topic",
+      "status": "passed",
+      "metadata": {
+        "exactMessageVerified": true,
+        "contentCharacters": 1338,
+        "cacheHit": false,
+        "encoding": "utf-8",
+        "transport": "solver_html",
+        "httpStatus": null
+      }
+    },
+    {
+      "name": "recover a second character window only when the live message needs one",
+      "status": "passed",
+      "metadata": {
+        "contentOffset": 100,
+        "returnedCharacters": 100
+      }
+    },
+    {
+      "name": "bounded batch comparison retains live source provenance",
+      "status": "passed",
+      "metadata": {
+        "attempted": 1,
+        "pagesPerTopic": 1
+      }
+    },
+    {
+      "name": "reference extraction stays inert and cites the actual source messages",
+      "status": "passed",
+      "metadata": {
+        "references": 10,
+        "externalUrlsFetched": false,
+        "codeExecuted": false
+      }
+    },
+    {
+      "name": "bounded live board-title search is explicit and nonexhaustive",
+      "status": "passed",
+      "metadata": {
+        "pagesScanned": 1,
+        "distinctTopicsScanned": 40,
+        "matches": 2,
+        "nativeFullTextSearch": false,
+        "titleOnly": true,
+        "exhaustive": false
+      }
+    },
+    {
+      "name": "native search returns actual rows or an explicit native no-match response",
+      "status": "restricted",
+      "code": "SEARCH_VERIFICATION_REQUIRED"
+    },
+    {
+      "name": "native search continuation follows the reported offset",
+      "status": "skipped",
+      "code": "NATIVE_SEARCH_RESTRICTED"
+    },
+    {
+      "name": "live RSS is a bounded recent window rather than a full-site archive",
+      "status": "passed",
+      "metadata": {
+        "items": 3,
+        "recentWindowOnly": true,
+        "cacheHit": false,
+        "encoding": "utf-8",
+        "transport": "solver_html",
+        "httpStatus": null
+      }
+    },
+    {
+      "name": "server keeps stdio protocol diagnostics out of stdout",
+      "status": "passed",
+      "metadata": {
+        "stderrBytes": 0
+      }
+    },
+    {
+      "name": "stdio disconnect releases the owned session lock",
+      "status": "passed",
+      "metadata": {
+        "sessionLockReleased": true
+      }
+    }
+  ]
+}

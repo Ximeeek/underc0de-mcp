@@ -68,15 +68,29 @@ The API tools call only `https://api.underc0de.net/api/v1/forum/list` and `/repl
 
 See [the contract, source references and research workflow](docs/official-api.md) and [the current metadata-only validation report](docs/public-api-validation.json). A passing bounded acceptance run is not a 99% reliability guarantee.
 
+## Unattended native HTML for agents
+
+Native HTML can use a local **FlareSolverr v3.5.2** helper without a manual browser verification step. Start it with `docker compose -f compose.html-solver.yaml up -d`, or on Windows without Docker run `powershell -NoProfile -File scripts/start-html-solver.ps1` (pinned release and SHA-256 verification). Configure the MCP process with:
+
+```json
+{
+  "UNDERC0DE_TRANSPORT": "solver",
+  "UNDERC0DE_HTML_SOLVER_URL": "http://127.0.0.1:8191"
+}
+```
+
+Restart the MCP process, then call `forum_status`, `list_boards` and the existing native HTML tools. No `auth`, `open_session`, personal browser or dashboard API is required by this backend. `auto` plus the same solver URL instead recovers HTTP challenges through the helper before trying the ordinary browser. Sources identify `solver_html`; failures remain explicit. See [setup, limits and live observations](docs/unattended-html.md), [the MCP example](mcp.solver.example.json) and [the acceptance report](docs/html-solver-validation.json). Ordinary browser mode below remains available separately.
+
 ## Optional native HTML access and browser verification
 
 The following settings and browser instructions apply to the native HTML/session tools. They are not required by the six API tools. `UNDERC0DE_TRANSPORT` selects only the HTML access path:
 
 | Value | Behavior |
 | --- | --- |
-| `auto` — default | Try bounded HTTP reads; if the site challenges that path, use the normal browser session. |
+| `auto` — default | Try bounded HTTP; on an access challenge use the configured local solver, otherwise the normal browser. |
 | `http` | Use direct anonymous HTTP only. A challenge remains an explicit error. |
 | `browser` | Use the installed Chrome/Edge session for supported forum reads. |
+| `solver` | Read native HTML through the configured local helper, without the ordinary browser/auth path. |
 
 Without either attachment setting, managed Chromium mode uses a dedicated profile under `~/.underc0de-mcp/chrome-profile`, separate from your everyday browser profile. Explicit attachment instead connects to the already running browser you selected; it does not create or copy that personal profile. Cookies remain in that browser profile and are not exported to a JSON cookie jar. The profile is sensitive local state: do not publish it, share it or place the data directory inside a tracked repository.
 
@@ -253,6 +267,8 @@ Variables are read from the process environment. `.env` files are **not automati
 | Setting | Default |
 | --- | --- |
 | `UNDERC0DE_TRANSPORT` | `auto`; native HTML tools only |
+| `UNDERC0DE_HTML_SOLVER_URL` | Unset; optional HTTP loopback endpoint with explicit port, e.g. `http://127.0.0.1:8191` |
+| `UNDERC0DE_HTML_SOLVER_TIMEOUT_MS` | `60000`; helper solve deadline, plus a 5-second client allowance |
 | `UNDERC0DE_CDP_ENDPOINT` | Unset; explicit existing loopback browser endpoint, e.g. `http://127.0.0.1:9222` |
 | `UNDERC0DE_ATTACH_PROFILE_DIR` | Unset; alternative existing directory with `DevToolsActivePort` |
 | `UNDERC0DE_BROWSER_FETCH` | `true`; supported same-origin session fetch |

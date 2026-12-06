@@ -17,10 +17,10 @@ const configuredInterval=Number(environment.UNDERC0DE_REQUEST_INTERVAL_MS??1500)
 const transport=new StdioClientTransport({command:process.execPath,args:[fileURLToPath(new URL('../dist/cli.js',import.meta.url)),'serve'],cwd:root,stderr:'pipe',env:{...environment,UNDERC0DE_CACHE_TTL_MS:'300000'}});
 let stderrBytes=0, stdioConnected=false; transport.stderr?.on('data',chunk=>{stderrBytes+=Buffer.byteLength(chunk);});
 const checks:Check[]=[];
-const blockedCodes=new Set(['CHALLENGE_REQUIRED','ACCESS_DENIED','LOGIN_REQUIRED','RATE_LIMITED','UPSTREAM_UNAVAILABLE','BROWSER_NOT_FOUND','BROWSER_START_FAILED','BROWSER_NOT_ATTACHABLE','SESSION_BUSY','CAMOUFOX_NOT_INSTALLED','CAMOUFOX_START_FAILED']);
+const blockedCodes=new Set(['CHALLENGE_REQUIRED','ACCESS_DENIED','LOGIN_REQUIRED','RATE_LIMITED','UPSTREAM_UNAVAILABLE','BROWSER_NOT_FOUND','BROWSER_START_FAILED','BROWSER_NOT_ATTACHABLE','SESSION_BUSY','CAMOUFOX_NOT_INSTALLED','CAMOUFOX_START_FAILED','HTML_SOLVER_UNAVAILABLE','HTML_SOLVER_FAILED','HTML_SOLVER_TIMEOUT']);
 const safeCode=(error:unknown)=>error instanceof LiveFailure?error.code:error instanceof assert.AssertionError?'ASSERTION_FAILED':'PROTOCOL_OR_INSTALLATION_ERROR';
 async function call(name:string,args:Record<string,unknown>={}) {
-  const result=await client.callTool({name,arguments:args},undefined,{timeout:120_000});
+  const result=await client.callTool({name,arguments:args},undefined,{timeout:Math.max(120_000,loadConfig(environment).htmlSolverTimeoutMs+10_000)});
   const payload=result.structuredContent as {ok:boolean;data:any;error?:{code?:unknown}}|undefined;
   if(!payload) throw new LiveFailure('MISSING_STRUCTURED_RESULT');
   if(payload.ok!==true) {const code=payload.error?.code; throw new LiveFailure(typeof code==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(code)?code:'UNCLASSIFIED_TOOL_ERROR');}
@@ -29,7 +29,7 @@ async function call(name:string,args:Record<string,unknown>={}) {
 }
 function sourceMetadata(source:any):Metadata {
   const encoding=typeof source?.encoding==='string'&&/^[a-z0-9_-]{1,32}$/i.test(source.encoding)?source.encoding:'unreported';
-  const mode=['http','browser_navigation','existing_document','browser_fetch'].includes(source?.transport)?source.transport:'unreported';
+  const mode=['http','browser_navigation','existing_document','browser_fetch','solver_html'].includes(source?.transport)?source.transport:'unreported';
   const httpStatus=Number.isInteger(source?.httpStatus)&&source.httpStatus>=100&&source.httpStatus<=599?source.httpStatus:null;
   return {cacheHit:source?.cacheHit===true,encoding,transport:mode,httpStatus};
 }

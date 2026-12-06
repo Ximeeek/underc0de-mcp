@@ -11,7 +11,9 @@ export type Config = {
   maxResponseBytes: number;
   maxCacheEntries: number;
   userAgent: string;
-  transport: 'auto' | 'http' | 'browser';
+  transport: 'auto' | 'http' | 'browser' | 'solver';
+  htmlSolverUrl?: string;
+  htmlSolverTimeoutMs: number;
   browserEngine: 'chromium' | 'camoufox';
   camoufoxRuntimeDir: string;
   camoufoxExecutable?: string;
@@ -43,7 +45,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new ForumError('INVALID_CONFIG', name + ' must be true or false.', { setting: name });
   }
   const transport = env.UNDERC0DE_TRANSPORT?.trim() || 'auto';
-  if (!['auto', 'http', 'browser'].includes(transport)) throw new ForumError('INVALID_CONFIG', 'UNDERC0DE_TRANSPORT must be auto, http or browser.', { setting: 'UNDERC0DE_TRANSPORT' });
+  if (!['auto', 'http', 'browser', 'solver'].includes(transport)) throw new ForumError('INVALID_CONFIG', 'UNDERC0DE_TRANSPORT must be auto, http, browser or solver.', { setting: 'UNDERC0DE_TRANSPORT' });
+  const htmlSolverUrl = env.UNDERC0DE_HTML_SOLVER_URL?.trim() || undefined;
+  if (htmlSolverUrl) validateHtmlSolverUrl(htmlSolverUrl);
+  if (transport === 'solver' && !htmlSolverUrl) throw new ForumError('INVALID_CONFIG', 'UNDERC0DE_TRANSPORT=solver requires UNDERC0DE_HTML_SOLVER_URL.', { setting: 'UNDERC0DE_HTML_SOLVER_URL' });
   const dataDir = env.UNDERC0DE_DATA_DIR?.trim() || path.join(homedir(), '.underc0de-mcp');
   const chromePath = env.UNDERC0DE_CHROME_PATH?.trim() || undefined;
   const attachProfileDir = env.UNDERC0DE_ATTACH_PROFILE_DIR?.trim() || undefined;
@@ -76,6 +81,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     maxCacheEntries: integer('UNDERC0DE_MAX_CACHE_ENTRIES', 100, 0, 500),
     userAgent,
     transport: transport as Config['transport'],
+    ...(htmlSolverUrl ? { htmlSolverUrl: validateHtmlSolverUrl(htmlSolverUrl) } : {}),
+    htmlSolverTimeoutMs: integer('UNDERC0DE_HTML_SOLVER_TIMEOUT_MS', 60_000, 1000, 120_000),
     browserEngine: browserEngine as Config['browserEngine'],
     camoufoxRuntimeDir: path.resolve(camoufoxRuntimeDir),
     ...(camoufoxExecutable ? { camoufoxExecutable } : {}),
@@ -89,6 +96,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     browserStartTimeoutMs: integer('UNDERC0DE_BROWSER_START_TIMEOUT_MS', 20_000, 1000, 120_000),
     challengeWaitMs: integer('UNDERC0DE_CHALLENGE_WAIT_MS', 5000, 0, 60_000),
   };
+}
+
+/** Keep the unattended HTML helper local; never send forum sessions to a public proxy. */
+export function validateHtmlSolverUrl(value: string): string {
+  const match = /^http:\/\/(127\.0\.0\.1|\[::1\]):([1-9]\d{0,4})(?:\/v1|\/)?$/.exec(value);
+  if (!match || match[0] !== value || Number(match[2]) > 65535) throw new ForumError('INVALID_CONFIG', 'UNDERC0DE_HTML_SOLVER_URL must be an HTTP loopback URL with an explicit valid port and optional /v1 path.', { setting: 'UNDERC0DE_HTML_SOLVER_URL' });
+  // Preserve an explicit :80 so validating the normalized URL is idempotent.
+  return `http://${match[1]}:${Number(match[2])}/v1`;
 }
 
 /** Keep explicit attachment local, bounded and free of credentials or URL arguments. */

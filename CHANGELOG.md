@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+Added an unattended native-HTML transport through a configured loopback FlareSolverr-compatible helper. `UNDERC0DE_TRANSPORT=solver` reads rendered HTML directly; `auto` recovers HTTP admission failures through the helper when `UNDERC0DE_HTML_SOLVER_URL` is configured, without starting the normal browser or requiring `auth`. Explicit browser challenges can use the same fallback. API tools remain independent.
+
+Solver reads retain the native parsers and exact source citations with `solver_html` provenance. Requests are serialized, paced, byte/deadline/cache bounded and restricted to existing public forum read routes. Helper cookies, driver errors and synthetic Selenium HTTP status are not exposed as evidence. Each solve uses a temporary helper-owned browser. Added regression coverage, a pinned optional Compose deployment and an MCP configuration example.
+
 ## 0.2.0 - 2026-12-06
 
 Added six preferred browser-free tools backed by the official read-only dashboard API: actual-content status, dated offline board context, topic windows, discussion/message reads with exact IDs and recoverable mixed source markup, and a bounded title scan. No browser, cookies, login, API key, solver or proxy service is required by these tools. The original 14 HTML/browser tools remain available unchanged.

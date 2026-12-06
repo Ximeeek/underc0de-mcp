@@ -2,6 +2,14 @@
 
 Observation date: **2026-12-06**. These are independent project observations, not statements issued by Underc0de.
 
+## Unattended native HTML acceptance
+
+The optional local FlareSolverr v3.5.2 backend passed the [real child-process stdio HTML acceptance](html-solver-validation.json): **15 passed checks**, one explicit SMF guest-search restriction, one skipped search continuation and no unrun checks. It discovered 75 public directory entries and verified native board pagination, attributable topics/messages, recoverable content windows, references, bounded board-title search and RSS without an operator click or a personal browser profile. Provenance is `solver_html`; actual forum HTTP status remains unknown because Selenium's helper status is synthetic.
+
+A [separate automatic-fallback check](html-solver-auto-validation.json) verifies `auto` recovery with an intentionally unavailable ordinary-browser endpoint and no official API client. The normal browser stays unstarted. The Windows launcher was exercised against the hash-verified official archive, then reused its ready loopback helper. Docker's pinned v3.5.2 manifest was verified as available; the container itself was not run on this Docker-free machine.
+
+**217 offline tests pass**, with no failures or skips, including solver transport regressions. TypeScript checking/build and the production dependency audit pass. The API acceptance was repeated independently and still passes all 22 checks. Package dry-run checks include the solver module, MCP example and Compose deployment, with no profiles, cookies, local captures or release archives. See [deployment details and source references](unattended-html.md). Earlier acceptance sections below retain their original scope.
+
 ## Current browser-free API acceptance
 
 Version 0.2.0 adds six API tools, bringing discovery to 20 tools. The [final real stdio report](public-api-validation.json) passes **22 checks**, with **25 tool calls: 16 successful and nine intentionally rejected**. API diagnostics count **eight network requests and seven cache hits** separately; one cached request belongs to the expected cross-topic message rejection. There were zero unexpected tool errors and no stderr diagnostics. An intentionally unusable CDP endpoint remained unused: no browser or browser profile was created.

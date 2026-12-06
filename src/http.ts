@@ -8,7 +8,7 @@ export type HttpResult = {
   fetchedAt: string;
   cacheHit: boolean;
   encoding: string;
-  transport?: 'http' | 'browser_navigation' | 'existing_document' | 'browser_fetch';
+  transport?: 'http' | 'browser_navigation' | 'existing_document' | 'browser_fetch' | 'solver_html';
   httpStatus?: number | null;
   httpStatusSource?: 'http_response' | 'navigation_response' | 'performance_navigation' | 'browser_fetch_response' | 'unknown';
 };

@@ -1,0 +1,24 @@
+{
+  "checkedAt": "2026-12-06T15:04:50.517Z",
+  "transport": "direct_transport_acceptance",
+  "result": "passed",
+  "scenario": "auto HTTP challenge recovery with an intentionally unavailable ordinary-browser endpoint",
+  "publicBoards": 75,
+  "source": {
+    "url": "https://underc0de.org/foro/",
+    "fetchedAt": "2026-12-06T15:04:50.474Z",
+    "cacheHit": false,
+    "encoding": "utf-8",
+    "transport": "solver_html",
+    "httpStatus": null,
+    "httpStatusSource": "unknown"
+  },
+  "activeReadTransport": "solver",
+  "htmlSolverFallbackTriggered": true,
+  "browserStarted": false,
+  "solverRequests": 1,
+  "officialApiConstructed": false,
+  "manualInteraction": false,
+  "elapsedMs": 14514,
+  "reportContainsPostText": false
+}

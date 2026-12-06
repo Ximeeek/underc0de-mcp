@@ -68,15 +68,29 @@ Narzędzia API wywołują wyłącznie `https://api.underc0de.net/api/v1/forum/li
 
 Zobacz [kontrakt, źródła i workflow badawczy](docs/official-api.md) oraz [aktualny raport walidacji zawierający wyłącznie metadane](docs/public-api-validation.json). Zaliczenie ograniczonego testu akceptacyjnego nie jest gwarancją 99% niezawodności.
 
+## Natywny HTML bez obsługi człowieka
+
+Narzędzia HTML mogą korzystać z lokalnego helpera **FlareSolverr v3.5.2** bez ręcznego rozwiązywania weryfikacji w przeglądarce. Uruchom `docker compose -f compose.html-solver.yaml up -d` albo na Windows bez Dockera `powershell -NoProfile -File scripts/start-html-solver.ps1` (przypięta wersja i kontrola SHA-256). Ustaw środowisko procesu MCP:
+
+```json
+{
+  "UNDERC0DE_TRANSPORT": "solver",
+  "UNDERC0DE_HTML_SOLVER_URL": "http://127.0.0.1:8191"
+}
+```
+
+Uruchom proces MCP ponownie, a następnie użyj `forum_status`, `list_boards` i dotychczasowych narzędzi natywnego HTML. Ten backend nie wymaga `auth`, `open_session`, osobistej przeglądarki ani API dashboardu. Tryb `auto` z tym samym URL helpera automatycznie odzyskuje dostęp po challenge HTTP przed próbą uruchomienia zwykłej przeglądarki. Źródła mają oznaczenie `solver_html`, a nieudane próby pozostają jawnymi błędami. Zobacz [konfigurację, ograniczenia i obserwacje live](docs/unattended-html.md), [przykład MCP](mcp.solver.example.json) i [raport akceptacyjny](docs/html-solver-validation.json). Osobny zwykły tryb przeglądarkowy pozostaje dostępny poniżej.
+
 ## Opcjonalny natywny HTML i ręczna weryfikacja
 
 Poniższe ustawienia i instrukcje przeglądarkowe dotyczą natywnych narzędzi HTML i sesji. Nie są wymagane przez sześć narzędzi API. `UNDERC0DE_TRANSPORT` wybiera wyłącznie ścieżkę dostępu HTML:
 
 | Wartość | Działanie |
 | --- | --- |
-| `auto` — domyślna | Próbuje ograniczonego odczytu HTTP; po wykryciu weryfikacji korzysta ze zwykłej sesji przeglądarkowej. |
+| `auto` — domyślna | Próbuje HTTP; po challenge korzysta ze skonfigurowanego lokalnego solvera, a bez niego ze zwykłej przeglądarki. |
 | `http` | Tylko bezpośrednie anonimowe HTTP. Weryfikacja pozostaje jawnym błędem. |
 | `browser` | Odczyt obsługiwanych stron przez zainstalowany Chrome/Edge. |
+| `solver` | Natywny HTML przez lokalny helper, bez zwykłej sesji przeglądarkowej i `auth`. |
 
 Bez ustawień podłączenia zarządzany tryb Chromium używa osobnego profilu `~/.underc0de-mcp/chrome-profile`, niezależnego od codziennego profilu przeglądarki. Jawne podłączenie korzysta natomiast z już uruchomionej przeglądarki, którą wskażesz; nie tworzy ani nie kopiuje jej osobistego profilu. Cookies pozostają w profilu i nie są eksportowane do pliku JSON. Profil jest wrażliwym stanem lokalnym: nie publikuj go, nie udostępniaj i nie umieszczaj katalogu danych wewnątrz śledzonego repozytorium.
 
@@ -253,6 +267,8 @@ Zmienne są odczytywane ze środowiska procesu. Pliki `.env` **nie są ładowane
 | Ustawienie | Domyślnie |
 | --- | --- |
 | `UNDERC0DE_TRANSPORT` | `auto`; wyłącznie natywne narzędzia HTML |
+| `UNDERC0DE_HTML_SOLVER_URL` | Nieustawione; opcjonalny endpoint HTTP loopback z jawnym portem, np. `http://127.0.0.1:8191` |
+| `UNDERC0DE_HTML_SOLVER_TIMEOUT_MS` | `60000`; limit rozwiązywania, plus 5 sekund rezerwy klienta |
 | `UNDERC0DE_CDP_ENDPOINT` | Nieustawione; jawny lokalny endpoint, np. `http://127.0.0.1:9222` |
 | `UNDERC0DE_ATTACH_PROFILE_DIR` | Nieustawione; alternatywny istniejący katalog z `DevToolsActivePort` |
 | `UNDERC0DE_BROWSER_FETCH` | `true`; obsługiwany fetch sesji w tym samym originie |

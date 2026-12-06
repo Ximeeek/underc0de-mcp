@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "underc0de": {
+      "command": "node",
+      "args": ["/absolute/path/to/underc0de-mcp/dist/cli.js", "serve"],
+      "env": {
+        "UNDERC0DE_TRANSPORT": "solver",
+        "UNDERC0DE_HTML_SOLVER_URL": "http://127.0.0.1:8191",
+        "UNDERC0DE_HTML_SOLVER_TIMEOUT_MS": "60000",
+        "UNDERC0DE_REQUEST_INTERVAL_MS": "1500"
+      }
+    }
+  }
+}

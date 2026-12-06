@@ -139,7 +139,7 @@ export class ForumClient {
     const results: { input: number | string; ok: boolean; data?: Awaited<ReturnType<ForumClient['readTopic']>>; error?: ReturnType<typeof errorDetails> }[] = [];
     for (const topic of options.topics) {
       try { results.push({ input: topic, ok: true, data: await this.readTopic({ topic, maxContentChars: Math.min(options.maxContentChars ?? 2000, 3000), fresh: options.fresh }) }); }
-      catch (error) { const details = errorDetails(error); results.push({ input: topic, ok: false, error: details }); if (['RATE_LIMITED', 'ACCESS_DENIED', 'CHALLENGE_REQUIRED', 'UPSTREAM_UNAVAILABLE'].includes(details.code)) break; }
+      catch (error) { const details = errorDetails(error); results.push({ input: topic, ok: false, error: details }); if (['RATE_LIMITED', 'ACCESS_DENIED', 'CHALLENGE_REQUIRED', 'UPSTREAM_UNAVAILABLE', 'HTML_SOLVER_UNAVAILABLE', 'HTML_SOLVER_FAILED', 'HTML_SOLVER_TIMEOUT', 'HTML_SOLVER_INVALID_RESPONSE'].includes(details.code)) break; }
     }
     return { requested: options.topics.length, attempted: results.length, results, coverage: { pagesPerTopic: 1, exhaustive: false } };
   }

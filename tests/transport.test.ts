@@ -5,6 +5,7 @@ import { ForumError } from '../src/errors.js';
 import { ForumTransport } from '../src/transport.js';
 import type { ForumHttpClient, HttpResult } from '../src/http.js';
 import type { BrowserSession } from '../src/browser.js';
+import type { HtmlSolverClient } from '../src/html-solver.js';
 
 const result = (path: string): HttpResult => ({ html: '<title>Synthetic document</title>', sourceUrl: 'https://underc0de.org' + path, fetchedAt: '2026-12-06T12:00:00.000Z', encoding: 'utf-8', cacheHit: false });
 function fixture(options: { config?: Partial<Config>; httpError?: string; read?: (path: string) => Promise<HttpResult> } = {}) {
@@ -96,4 +97,44 @@ test('closing waits for pending work and rejects later reads', async () => {
   assert.equal(calls.closes, 0); release();
   await Promise.all([read, closing]);
   assert.equal(calls.closes, 1); assert.equal(transport.status().browserCache.entries, 0);
+});
+
+test('a configured solver handles auto HTTP challenges without starting or awaiting a browser', async () => {
+  let httpCalls = 0, solverCalls = 0;
+  const http = { get: async () => { httpCalls++; throw new ForumError('CHALLENGE_REQUIRED', 'Synthetic challenge'); }, clearCache() {}, status: () => ({}) } as unknown as ForumHttpClient;
+  const browser = { read: async () => { throw new Error('browser must not start'); }, close: async () => {}, cacheStats: () => ({}) } as unknown as BrowserSession;
+  const solver = { get: async (path: string) => { solverCalls++; return { ...result(path), transport: 'solver_html' }; }, status: () => ({}), close: async () => {} } as unknown as HtmlSolverClient;
+  const transport = new ForumTransport(loadConfig({ UNDERC0DE_HTML_SOLVER_URL: 'http://127.0.0.1:8191' }), { http, browser, solver });
+  assert.equal((await transport.get('/foro/')).transport, 'solver_html');
+  await transport.get('/foro/index.php?topic=1.0');
+  assert.equal(httpCalls, 1); assert.equal(solverCalls, 2);
+  assert.equal(transport.status().activeReadTransport, 'solver'); assert.equal(transport.status().htmlSolverFallbackTriggered, true);
+  await transport.close();
+});
+
+test('solver-only reads are browser-free and preserve fixed-origin validation and coalescing', async () => {
+  let calls = 0, closes = 0;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const solver = { get: async (path: string) => { calls++; await gate; return { ...result(path), transport: 'solver_html' }; }, status: () => ({}), close: async () => { closes++; } } as unknown as HtmlSolverClient;
+  const transport = new ForumTransport(loadConfig({ UNDERC0DE_TRANSPORT: 'solver', UNDERC0DE_HTML_SOLVER_URL: 'http://127.0.0.1:8191' }), { solver });
+  await assert.rejects(transport.get('https://evil.test/'), { code: 'INVALID_URL' });
+  const first = transport.get('/foro/'); const second = transport.get('/foro/');
+  const closing = transport.close();
+  assert.equal(closes, 0); release();
+  await Promise.all([first, second, closing]);
+  assert.equal(calls, 1); assert.equal(closes, 1);
+});
+
+test('explicit browser challenges can recover through the configured solver, but login cannot', async () => {
+  for (const code of ['CHALLENGE_REQUIRED', 'LOGIN_REQUIRED', 'RATE_LIMITED']) {
+    let calls = 0;
+    const browser = { read: async () => { throw new ForumError(code, 'Synthetic restriction'); }, close: async () => {} } as unknown as BrowserSession;
+    const solver = { get: async (path: string) => { calls++; return result(path); }, close: async () => {} } as unknown as HtmlSolverClient;
+    const transport = new ForumTransport(loadConfig({ UNDERC0DE_TRANSPORT: 'browser', UNDERC0DE_HTML_SOLVER_URL: 'http://127.0.0.1:8191' }), { browser, solver });
+    if (code === 'CHALLENGE_REQUIRED') await transport.get('/foro/');
+    else await assert.rejects(transport.get('/foro/'), { code });
+    assert.equal(calls, code === 'CHALLENGE_REQUIRED' ? 1 : 0);
+    await transport.close();
+  }
 });
