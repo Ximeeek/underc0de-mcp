@@ -10,7 +10,7 @@ A read-only Model Context Protocol server for researching the public Underc0de f
 
 This is an independent client, not an official Underc0de integration. It does not need an API key or OAuth token. That does not guarantee that every guest page or native search is accessible without a session.
 
-**Latest reliability follow-up:** 162 offline tests pass. Current live acceptance is blocked because the configured local browser endpoint is unavailable (`BROWSER_NOT_ATTACHABLE`); earlier successful content reads remain historical evidence. See the [follow-up report](docs/session-reliability-validation.json) and [session research](docs/session-reliability.md).
+**Latest reliability follow-up:** 163 offline tests pass. Current live acceptance is blocked because the configured local browser endpoint is unavailable (`BROWSER_NOT_ATTACHABLE`); earlier successful content reads remain historical evidence. See the [follow-up report](docs/session-reliability-validation.json) and [session research](docs/session-reliability.md).
 
 ## Install
 

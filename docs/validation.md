@@ -4,7 +4,7 @@ Observation date: **2026-12-06**. These are independent project observations, no
 
 ## Local acceptance
 
-**162 offline tests passed**, with no failures or skipped tests, on Windows with Node.js 24.18.1. The initial release passed 136; the session-reliability follow-up adds 26 checks. The suite exercises fixed-origin URL validation, response budgets/timeouts/redirects/cooldowns, memory bounds, browser ownership and cleanup, optional runtime isolation, parser semantics on **synthetic** fixtures, content windows and real child-process stdio MCP clients. Protocol checks discover all 14 tools, the resource and prompt without network access or browser startup.
+**163 offline tests passed**, with no failures or skipped tests, on Windows with Node.js 24.18.1. The initial release passed 136; the session-reliability follow-up adds 27 checks. The suite exercises fixed-origin URL validation, response budgets/timeouts/redirects/cooldowns, memory bounds, browser ownership and cleanup, optional runtime isolation, parser semantics on **synthetic** fixtures, content windows and real child-process stdio MCP clients. Protocol checks discover all 14 tools, the resource and prompt without network access or browser startup.
 
 Regression checks cover closing the selected forum tab without leaking a CDP connection, preserving an attached browser, reusing a Camoufox context, and completing asynchronous transport cleanup when stdin closes. TypeScript checking and source compilation passed. A clean `npm ci` succeeded; the production dependency audit reported **zero vulnerabilities**.
 

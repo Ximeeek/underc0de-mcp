@@ -10,7 +10,7 @@ Serwer Model Context Protocol do odczytu publicznego forum Underc0de i badań na
 
 To niezależny klient, a nie oficjalna integracja Underc0de. Nie potrzebuje klucza API ani tokenu OAuth. Nie oznacza to gwarancji dostępu gościa do każdej strony lub wyszukiwarki.
 
-**Najnowsza walidacja trwałości sesji:** 162 testy offline przechodzą. Bieżący test live jest zablokowany, ponieważ skonfigurowany lokalny endpoint przeglądarki nie odpowiada (`BROWSER_NOT_ATTACHABLE`); wcześniejsze udane odczyty pozostają zapisem historycznym. Zobacz [nowy raport](docs/session-reliability-validation.json) i [badanie sesji](docs/session-reliability.md).
+**Najnowsza walidacja trwałości sesji:** 163 testy offline przechodzą. Bieżący test live jest zablokowany, ponieważ skonfigurowany lokalny endpoint przeglądarki nie odpowiada (`BROWSER_NOT_ATTACHABLE`); wcześniejsze udane odczyty pozostają zapisem historycznym. Zobacz [nowy raport](docs/session-reliability-validation.json) i [badanie sesji](docs/session-reliability.md).
 
 ## Instalacja
 

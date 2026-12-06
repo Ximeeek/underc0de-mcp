@@ -40,6 +40,8 @@ No verified public Underc0de API contract was established by this investigation.
 
 The implementation validates types, allowed routes, timestamps, browser identity and a 16 KiB byte budget. It ignores corrupt or mismatched files and rejects linked/unsafe paths. Writes use a restricted exclusive temporary file and atomic replacement. Failure to read/save metadata is optional, and a timed-out observation cannot later publish a checkpoint. Unchanged cache hits do not repeatedly evaluate the renderer or rewrite the file. Abrupt process termination before a checkpoint is written can still lose the latest timing change.
 
+The first cross-platform CI run exposed a Windows-specific path issue: `realpath` expands ordinary 8.3 aliases such as `RUNNER~1`, so comparing its text to the configured directory incorrectly disabled checkpoints. The corrected validation checks each ancestor's actual file type instead. Short aliases are accepted; real symlinks and junctions, including ancestors of an otherwise ordinary directory, remain rejected. A Windows alias roundtrip and linked-ancestor regression cover this distinction.
+
 `session_status.activity` reports process-lifetime counts for explicit navigations, browser fetches, existing-document reads, content-cache hits and challenge-blocked reads. Counters are operational evidence, not a clearance guarantee. `checkpointRestored` means matching browser metadata was loaded; it does not imply that document evidence matched, or that the forum is readable or the account signed in. `httpStatus` and its source remain separate from DOM-based readiness and navigation-control authentication evidence.
 
 ## Validation and current boundary

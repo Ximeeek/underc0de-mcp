@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -8,6 +10,7 @@ import { readSessionCheckpoint, writeSessionCheckpoint, type SessionCheckpoint }
 const ID = 'a'.repeat(64);
 const HOME = 'https://underc0de.org/foro/';
 const FILE = 'session-checkpoint.json';
+const execFileAsync = promisify(execFile);
 function checkpoint(now = Date.now()): SessionCheckpoint {
   return { version: 1, browserId: ID, url: HOME, timeOrigin: now - 10_000.25, httpStatus: 200, httpStatusSource: 'navigation_response', cloudflareChallenge: false, lastStarted: now - 1000, cooldownUntil: now + 60_000 };
 }
@@ -40,6 +43,23 @@ test('atomic replacement publishes a complete new record and cleans temporary fi
     await writeSessionCheckpoint(f.directory, next);
     assert.deepEqual(await readSessionCheckpoint(f.directory, ID), next);
     assert.deepEqual(await readdir(f.directory), [FILE]);
+  } finally { await f.cleanup(); }
+});
+
+test('ordinary Windows 8.3 directory aliases are not mistaken for symlinked ancestors', async () => {
+  if (process.platform !== 'win32') return;
+  const f = await fixture();
+  try {
+    const directory = path.join(f.directory, 'ordinary checkpoint metadata directory');
+    await mkdir(directory);
+    // cmd's short-path expansion is read-only; no paths are moved or deleted here.
+    const { stdout } = await execFileAsync('cmd.exe', ['/d', '/s', '/c', `for %I in ("${directory}") do @echo %~sI`], { windowsHide: true, windowsVerbatimArguments: true });
+    const alias = stdout.trim();
+    assert.equal(path.isAbsolute(alias), true);
+    const value = checkpoint();
+    await writeSessionCheckpoint(alias, value);
+    assert.deepEqual(await readSessionCheckpoint(directory, ID), value);
+    assert.deepEqual(await readSessionCheckpoint(alias, ID), value);
   } finally { await f.cleanup(); }
 });
 
@@ -171,6 +191,11 @@ test('directory links are rejected without modifying their target', async t => {
     await writeSessionCheckpoint(link, checkpoint());
     assert.equal(await readSessionCheckpoint(link, ID), undefined);
     assert.deepEqual(await readdir(target), []);
+    const child = path.join(target, 'child');
+    await mkdir(child);
+    await writeSessionCheckpoint(path.join(link, 'child'), checkpoint());
+    assert.equal(await readSessionCheckpoint(path.join(link, 'child'), ID), undefined);
+    assert.deepEqual(await readdir(child), [], 'a linked ancestor remains unsafe even when the final directory is ordinary');
   } finally { await f.cleanup(); }
 });
 

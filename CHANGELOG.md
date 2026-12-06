@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Fixed Windows short-path compatibility for optional checkpoints: ordinary 8.3 directory aliases are accepted while real symlink/junction ancestors remain rejected. A dedicated regression reproduces the path form used by Windows CI runners.
+
 Fixed client-induced verification resets across different queued read URLs. An active challenge now protects the whole browser session, including fresh reads; manually completed documents resume without an unnecessary reload or being returned as a different requested page. Browser attachment prefers readable forum tabs over stale challenges or HTTP error pages, inspecting at most eight forum candidates.
 
 Removed lifetime request interception from the selected tab. Redirect protection is installed only around MCP-initiated navigation and removed on both success and failure. Current navigation events retain ownership of response evidence so an older challenge response cannot replace a later successful reload. Session status includes request/reuse counters and interception scope.

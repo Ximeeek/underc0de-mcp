@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { lstat, open, realpath, rename, unlink } from 'node:fs/promises';
+import { lstat, open, rename, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { FORUM_ORIGIN, publicReadUrl } from './http.js';
@@ -62,10 +62,17 @@ async function safeDirectory(directory: string): Promise<boolean> {
   if (typeof directory !== 'string' || !path.isAbsolute(directory) || /[\x00-\x1f\x7f]/.test(directory)) return false;
   const resolved = path.resolve(directory);
   if (resolved === path.parse(resolved).root) return false;
-  const info = await lstat(resolved);
-  if (!info.isDirectory() || info.isSymbolicLink()) return false;
-  const actual = await realpath(resolved);
-  return process.platform === 'win32' ? actual.toLowerCase() === resolved.toLowerCase() : actual === resolved;
+  // realpath equality rejects ordinary Windows 8.3 aliases such as RUNNER~1.
+  // Walk lexical ancestors: aliases are folders, while links/junctions are not.
+  let current = resolved;
+  for (let depth = 0; depth < 128; depth++) {
+    const info = await lstat(current);
+    if (!info.isDirectory() || info.isSymbolicLink()) return false;
+    const parent = path.dirname(current);
+    if (parent === current) return true;
+    current = parent;
+  }
+  return false;
 }
 
 /** A mismatched browser may not inherit pacing or document status. */
