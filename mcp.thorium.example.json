@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "underc0de": {
+      "command": "node",
+      "args": [
+        "C:/path/to/underc0de-mcp/dist/cli.js",
+        "serve"
+      ],
+      "env": {
+        "UNDERC0DE_TRANSPORT": "browser",
+        "UNDERC0DE_CDP_ENDPOINT": "http://127.0.0.1:9222",
+        "UNDERC0DE_BROWSER_FETCH": "true",
+        "UNDERC0DE_REQUEST_INTERVAL_MS": "1500"
+      }
+    }
+  }
+}

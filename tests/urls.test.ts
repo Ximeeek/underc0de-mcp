@@ -72,7 +72,9 @@ test('search filter construction is bounded and deduplicates board IDs', () => {
   const path = searchPath({ query: 'programación xss', boardIds: [7, 7, 8], start: 20, titleOnly: true, match: 'any', sort: 'newest', minAgeDays: 2, maxAgeDays: 365, author: 'José' });
   assert.match(path, /^\/foro\/index\.php\?action=search2;/);
   assert.match(path, /search=programaci%C3%B3n%20xss/); assert.match(path, /userspec=Jos%C3%A9/);
-  assert.match(path, /sort=ID_MSG%7Cdesc/); assert.match(path, /subject_only=1/);
+  assert.match(path, /sort=id_msg%7Cdesc/); assert.match(path, /subject_only=1/);
   assert.equal((path.match(/brd\[7\]=7/g) ?? []).length, 1);
-  for (const options of [{query:'xx'},{query:'x'.repeat(201)},{query:'xss',start:-1},{query:'xss',minAgeDays:100,maxAgeDays:1},{query:'xss',boardIds:[0]},{query:'xss',author:' '}]) assert.throws(() => searchPath(options));
+  assert.match(searchPath({query:'x'.repeat(100),sort:'oldest'}), /sort=id_msg%7Casc/);
+  assert.match(searchPath({query:'xss',sort:'most_replies'}), /sort=num_replies%7Cdesc/);
+  for (const options of [{query:'xx'},{query:'x'.repeat(101)},{query:'xss',start:-1},{query:'xss',minAgeDays:100,maxAgeDays:1},{query:'xss',boardIds:[0]},{query:'xss',author:' '}]) assert.throws(() => searchPath(options));
 });

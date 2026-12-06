@@ -54,6 +54,7 @@ export class ForumTransport implements ForumReadTransport {
       configuredTransport: this.config.transport,
       activeReadTransport: this.config.transport === 'browser' || this.browserPreferred ? 'browser' : 'http',
       browserEngine: this.config.browserEngine,
+      browserOwnership: this.config.attachProfileDir || this.config.cdpEndpoint ? 'attached' : 'managed',
       browserFallbackTriggered: this.browserPreferred,
       browserCache: this.browser.cacheStats(),
       pendingReads: this.inFlight.size,

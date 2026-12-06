@@ -17,6 +17,9 @@ export type Config = {
   camoufoxExecutable?: string;
   dataDir: string;
   chromePath?: string;
+  attachProfileDir?: string;
+  cdpEndpoint?: string;
+  browserFetch: boolean;
   headless: boolean;
   keepBrowserAlive: boolean;
   browserStartTimeoutMs: number;
@@ -43,14 +46,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (!['auto', 'http', 'browser'].includes(transport)) throw new ForumError('INVALID_CONFIG', 'UNDERC0DE_TRANSPORT must be auto, http or browser.', { setting: 'UNDERC0DE_TRANSPORT' });
   const dataDir = env.UNDERC0DE_DATA_DIR?.trim() || path.join(homedir(), '.underc0de-mcp');
   const chromePath = env.UNDERC0DE_CHROME_PATH?.trim() || undefined;
+  const attachProfileDir = env.UNDERC0DE_ATTACH_PROFILE_DIR?.trim() || undefined;
+  const cdpEndpoint = env.UNDERC0DE_CDP_ENDPOINT?.trim() || undefined;
+  if (cdpEndpoint) validateCdpEndpoint(cdpEndpoint);
+  if (attachProfileDir && cdpEndpoint) throw new ForumError('INVALID_CONFIG', 'Use either UNDERC0DE_ATTACH_PROFILE_DIR or UNDERC0DE_CDP_ENDPOINT, never both.', { setting: 'UNDERC0DE_CDP_ENDPOINT' });
   const browserEngine = env.UNDERC0DE_BROWSER_ENGINE?.trim() || 'chromium';
   if (!['chromium', 'camoufox'].includes(browserEngine)) throw new ForumError('INVALID_CONFIG', 'UNDERC0DE_BROWSER_ENGINE must be chromium or camoufox.', { setting: 'UNDERC0DE_BROWSER_ENGINE' });
   const camoufoxRuntimeDir = env.UNDERC0DE_CAMOUFOX_RUNTIME_DIR?.trim() || path.join(dataDir, 'camoufox-runtime');
   const camoufoxExecutable = env.UNDERC0DE_CAMOUFOX_EXECUTABLE?.trim() || undefined;
   const keepBrowserAlive = boolean('UNDERC0DE_KEEP_BROWSER_ALIVE', browserEngine === 'chromium');
   if (browserEngine === 'camoufox' && keepBrowserAlive) throw new ForumError('INVALID_CONFIG', 'Camoufox retains its dedicated profile but closes when MCP disconnects. Set UNDERC0DE_KEEP_BROWSER_ALIVE=false.', { setting: 'UNDERC0DE_KEEP_BROWSER_ALIVE' });
-  for (const [setting, value] of [['UNDERC0DE_DATA_DIR', dataDir], ['UNDERC0DE_CHROME_PATH', chromePath], ['UNDERC0DE_CAMOUFOX_RUNTIME_DIR', camoufoxRuntimeDir], ['UNDERC0DE_CAMOUFOX_EXECUTABLE', camoufoxExecutable]] as const) {
+  if (browserEngine === 'camoufox' && (attachProfileDir || cdpEndpoint)) throw new ForumError('INVALID_CONFIG', 'Camoufox uses its own Firefox profile. Unset Chromium attachment options.', { setting: attachProfileDir ? 'UNDERC0DE_ATTACH_PROFILE_DIR' : 'UNDERC0DE_CDP_ENDPOINT' });
+  for (const [setting, value] of [['UNDERC0DE_DATA_DIR', dataDir], ['UNDERC0DE_CHROME_PATH', chromePath], ['UNDERC0DE_ATTACH_PROFILE_DIR', attachProfileDir], ['UNDERC0DE_CAMOUFOX_RUNTIME_DIR', camoufoxRuntimeDir], ['UNDERC0DE_CAMOUFOX_EXECUTABLE', camoufoxExecutable]] as const) {
     if (value && (!path.isAbsolute(value) || /[\x00-\x1f\x7f]/.test(value))) throw new ForumError('INVALID_CONFIG', setting + ' must be an absolute local path without control characters.', { setting });
+  }
+  if (attachProfileDir) {
+    const relative = path.relative(path.resolve(attachProfileDir), path.resolve(dataDir));
+    if (!relative || !relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative)) throw new ForumError('INVALID_CONFIG', 'UNDERC0DE_DATA_DIR must be outside the explicitly attached personal profile so MCP cannot write its lock into that profile.', { setting: 'UNDERC0DE_DATA_DIR' });
   }
   if (path.parse(dataDir).root === path.resolve(dataDir)) throw new ForumError('INVALID_CONFIG', 'UNDERC0DE_DATA_DIR must be a dedicated directory, not a filesystem root.', { setting: 'UNDERC0DE_DATA_DIR' });
   const userAgent = env.UNDERC0DE_USER_AGENT?.trim() || 'underc0de-mcp/0.1.0 (read-only public research)';
@@ -69,11 +81,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ...(camoufoxExecutable ? { camoufoxExecutable } : {}),
     dataDir: path.resolve(dataDir),
     ...(chromePath ? { chromePath } : {}),
+    ...(attachProfileDir ? { attachProfileDir: path.resolve(attachProfileDir) } : {}),
+    ...(cdpEndpoint ? { cdpEndpoint } : {}),
+    browserFetch: boolean('UNDERC0DE_BROWSER_FETCH', true),
     headless: boolean('UNDERC0DE_HEADLESS', true),
     keepBrowserAlive,
     browserStartTimeoutMs: integer('UNDERC0DE_BROWSER_START_TIMEOUT_MS', 20_000, 1000, 120_000),
     challengeWaitMs: integer('UNDERC0DE_CHALLENGE_WAIT_MS', 5000, 0, 60_000),
   };
+}
+
+/** Keep explicit attachment local, bounded and free of credentials or URL arguments. */
+export function validateCdpEndpoint(value: string): { transport: 'http' | 'ws'; port: number } {
+  const http = /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/?$/.exec(value);
+  const websocket = /^ws:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/devtools\/browser\/[a-zA-Z0-9-]{1,128}$/.exec(value);
+  const port = Number((http ?? websocket)?.[1]);
+  if ((!http && !websocket) || port < 1 || port > 65535) throw new ForumError('INVALID_CONFIG', 'UNDERC0DE_CDP_ENDPOINT must be an explicit loopback HTTP endpoint or browser websocket on 127.0.0.1 with a valid port, without credentials, query or fragment.', { setting: 'UNDERC0DE_CDP_ENDPOINT' });
+  return { transport: http ? 'http' : 'ws', port };
 }
 
 /** A local installed browser is used; no browser binary is downloaded implicitly. */

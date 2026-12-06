@@ -117,10 +117,10 @@ export function encodeSearch(value: string): string {
 export type SearchOptions = { query: string; boardIds?: number[]; start?: number; titleOnly?: boolean; match?: 'all' | 'any'; sort?: 'relevance' | 'newest' | 'oldest' | 'most_replies'; minAgeDays?: number; maxAgeDays?: number; author?: string };
 export function searchPath(options: SearchOptions): string {
   const query = options.query.trim();
-  if (query.length < 3 || query.length > 200) throw new ForumError('INVALID_ARGUMENT', 'Native search query must contain 3–200 characters.');
+  if (query.length < 3 || query.length > 100) throw new ForumError('INVALID_ARGUMENT', 'Native search query must contain 3–100 characters, matching the observed search form.');
   const minAge = options.minAgeDays ?? 0, maxAge = options.maxAgeDays ?? 9999;
   if (![minAge, maxAge].every(n => Number.isInteger(n) && n >= 0 && n <= 99999) || minAge > maxAge) throw new ForumError('INVALID_ARGUMENT', 'Age filters must satisfy 0 <= minAgeDays <= maxAgeDays <= 99999.');
-  const sorts = { relevance: 'relevance|desc', newest: 'ID_MSG|desc', oldest: 'ID_MSG|asc', most_replies: 'numReplies|desc' };
+  const sorts = { relevance: 'relevance|desc', newest: 'id_msg|desc', oldest: 'id_msg|asc', most_replies: 'num_replies|desc' };
   const sort = sorts[options.sort ?? 'relevance'];
   if (!sort) throw new ForumError('INVALID_ARGUMENT', 'Unknown native search sort.');
   if (options.match !== undefined && !['all', 'any'].includes(options.match)) throw new ForumError('INVALID_ARGUMENT', 'Unknown search match mode.');

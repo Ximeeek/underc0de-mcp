@@ -5,10 +5,11 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium, type Browser, type BrowserContext, type Page, type Response as BrowserResponse, type Route } from 'playwright-core';
 import { load } from 'cheerio';
-import { findChrome, type Config } from './config.js';
+import { findChrome, validateCdpEndpoint, type Config } from './config.js';
 import { launchCamoufox } from './camoufox.js';
 import { ForumError } from './errors.js';
 import { publicReadUrl, type HttpResult } from './http.js';
+import { readInBrowser } from './browser-read.js';
 
 const HOME = 'https://underc0de.org/foro/';
 const ORIGIN = 'https://underc0de.org';
@@ -16,14 +17,14 @@ const MAX_PENDING = 32;
 const MAX_CACHE_BYTES = 32 * 1024 * 1024;
 const MAX_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
 type Access = 'ready' | 'challenge' | 'login_required' | 'rate_limited' | 'unavailable';
-type StatusSource = 'navigation_response' | 'performance_navigation' | 'unknown';
-export type BrowserResult = HttpResult & { transport: 'browser_navigation' | 'existing_document'; httpStatus: number | null; httpStatusSource: StatusSource };
+type StatusSource = 'navigation_response' | 'performance_navigation' | 'browser_fetch_response' | 'unknown';
+export type BrowserResult = HttpResult & { transport: 'browser_navigation' | 'existing_document' | 'browser_fetch'; httpStatus: number | null; httpStatusSource: StatusSource };
 export type SessionStatus = {
   state: 'not_started' | Access;
   authenticated: boolean | null;
   authenticationEvidence: 'logout_control' | 'guest_login_control' | 'unknown';
   headless: boolean;
-  browserOwnership: 'managed';
+  browserOwnership: 'managed' | 'attached';
   browserEngine: Config['browserEngine'];
   reusedBrowser: boolean;
   persistentProfile: true;
@@ -45,6 +46,7 @@ export type BrowserDependencies = {
   connect?: (endpoint: string) => Promise<Browser>;
   launch?: (executable: string, args: string[], options: SpawnOptions) => ChildProcess;
   locateExecutable?: () => string;
+  fetch?: typeof fetch;
 };
 
 /** Normal Chrome only: no challenge solver, fingerprint patch or cookie export. */
@@ -66,6 +68,46 @@ export function browserEndpoint(text: string): string | null {
   const port = Number(portText);
   if (port < 1 || port > 65535 || !/^\/devtools\/browser\/[a-zA-Z0-9-]{1,128}$/.test(endpoint ?? '')) return null;
   return `ws://127.0.0.1:${port}${endpoint}`;
+}
+
+/** Resolve explicit HTTP CDP discovery without trusting its advertised remote address. */
+export async function resolveCdpEndpoint(input: string, timeoutMs: number, fetchImpl: typeof fetch = fetch): Promise<string> {
+  const endpoint = validateCdpEndpoint(input);
+  if (endpoint.transport === 'ws') return input;
+  const controller = new AbortController();
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const failure = () => new ForumError('BROWSER_NOT_ATTACHABLE', 'The explicit loopback debugging endpoint did not provide a bounded same-port local browser websocket. Start the selected browser with loopback remote debugging and retry.');
+  const operation = (async () => {
+    const response = await fetchImpl(input.replace(/\/$/, '') + '/json/version', { method: 'GET', redirect: 'error', credentials: 'omit', signal: controller.signal, headers: { Accept: 'application/json' } });
+    const declared = Number(response.headers.get('content-length'));
+    if (!response.ok || !/^application\/json\b/i.test(response.headers.get('content-type') ?? '') || !response.body || Number.isFinite(declared) && declared > 65_536) { void response.body?.cancel().catch(() => {}); throw failure(); }
+    reader = response.body.getReader();
+    let bytes = 0;
+    const chunks: Uint8Array[] = [];
+    for (;;) {
+      const part = await reader.read();
+      if (controller.signal.aborted) throw failure();
+      if (part.done) break;
+      bytes += part.value.byteLength;
+      if (bytes > 65_536) { void reader.cancel().catch(() => {}); throw failure(); }
+      chunks.push(part.value);
+    }
+    const data = new Uint8Array(bytes);
+    let offset = 0;
+    for (const chunk of chunks) { data.set(chunk, offset); offset += chunk.byteLength; }
+    const discovery = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(data)) as { webSocketDebuggerUrl?: unknown };
+    if (typeof discovery.webSocketDebuggerUrl !== 'string') throw failure();
+    const advertised = validateCdpEndpoint(discovery.webSocketDebuggerUrl);
+    if (advertised.transport !== 'ws' || advertised.port !== endpoint.port) throw failure();
+    return discovery.webSocketDebuggerUrl;
+  })();
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => { controller.abort(); void reader?.cancel().catch(() => {}); reject(failure()); }, Math.min(Math.max(1, timeoutMs), 5000));
+  });
+  try { return await Promise.race([operation, timeout]); }
+  catch { throw failure(); }
+  finally { if (timer) clearTimeout(timer); try { reader?.releaseLock(); } catch { /* A cancelled read may still be completing. */ } }
 }
 
 export function browserRetryAfter(header: string | undefined, now = Date.now()): number {
@@ -139,15 +181,18 @@ export class BrowserSession {
 
   constructor(readonly config: Config, private readonly dependencies: BrowserDependencies = {}) { this.actualHeadless = config.headless; }
 
-  private get profile(): string { return path.join(this.config.dataDir, this.config.browserEngine === 'camoufox' ? 'camoufox-profile' : 'chrome-profile'); }
+  private get attached(): boolean { return !!(this.config.attachProfileDir || this.config.cdpEndpoint); }
+  private get profile(): string { return this.config.attachProfileDir ?? path.join(this.config.dataDir, this.config.browserEngine === 'camoufox' ? 'camoufox-profile' : 'chrome-profile'); }
   private get lockFile(): string { return path.join(this.config.dataDir, 'session.lock'); }
 
   private async lock(): Promise<void> {
     if (this.lockToken) return;
     await mkdir(this.config.dataDir, { recursive: true, mode: 0o700 });
-    await mkdir(this.profile, { recursive: true, mode: 0o700 });
-    for (const directory of [this.config.dataDir, this.profile]) {
-      const info = await lstat(directory);
+    if (!this.attached) await mkdir(this.profile, { recursive: true, mode: 0o700 });
+    for (const directory of [this.config.dataDir, ...(!this.config.cdpEndpoint ? [this.profile] : [])]) {
+      const info = await lstat(directory).catch(() => undefined);
+      if (!info && this.config.attachProfileDir && directory === this.profile) throw new ForumError('BROWSER_NOT_ATTACHABLE', 'The explicitly selected browser profile is unavailable. Start that browser with a loopback debugging endpoint before attaching.');
+      if (!info) throw new ForumError('PROFILE_UNAVAILABLE', 'The configured local browser data directory is unavailable.');
       if (!info.isDirectory() || info.isSymbolicLink()) throw new ForumError('UNSAFE_PROFILE_DIRECTORY', 'The dedicated browser data and profile directories must be real local directories, not symbolic links.');
     }
     const token = randomUUID();
@@ -174,6 +219,10 @@ export class BrowserSession {
 
   private async connect(): Promise<Browser | undefined> {
     try {
+      if (this.config.cdpEndpoint) {
+        const endpoint = await resolveCdpEndpoint(this.config.cdpEndpoint, this.config.browserStartTimeoutMs, this.dependencies.fetch);
+        return await (this.dependencies.connect ? this.dependencies.connect(endpoint) : chromium.connectOverCDP(endpoint, { timeout: 1500 }));
+      }
       const file = path.join(this.profile, 'DevToolsActivePort');
       const info = await lstat(file);
       if (!info.isFile() || info.isSymbolicLink() || info.size > 1024) return;
@@ -185,9 +234,18 @@ export class BrowserSession {
 
   private async start(): Promise<Page> {
     if (this.closing) throw new ForumError('SESSION_CLOSED', 'The browser session is shutting down.');
-    if (this.context && this.page && !this.page.isClosed() && (this.browser?.isConnected() ?? this.config.browserEngine === 'camoufox')) return this.page;
+    const reuseContext = !!this.context && (this.browser?.isConnected() ?? this.config.browserEngine === 'camoufox');
+    if (reuseContext && this.page && !this.page.isClosed()) return this.page;
+    if (reuseContext) {
+      await this.removeListeners();
+      this.page = undefined;
+      this.lastFetchedAt = undefined; this.lastResponseUrl = undefined; this.lastStatus = 0; this.lastStatusSource = 'unknown'; this.lastChallenge = false;
+      this.pendingChallenge = undefined; this.challengeDocument = undefined; this.requestedUrl = undefined;
+      this.clearCache();
+    } else if (this.browser || this.context || this.page) await this.detach(false);
     await this.lock();
     try {
+      if (!reuseContext) {
       if (this.config.browserEngine === 'camoufox') {
         this.context = await launchCamoufox(this.config);
         this.browser = this.context.browser() ?? undefined;
@@ -196,6 +254,7 @@ export class BrowserSession {
       } else {
       this.browser = await this.connect();
       this.reused = !!this.browser;
+      if (!this.browser && this.attached) throw new ForumError('BROWSER_NOT_ATTACHABLE', 'The explicitly selected Chrome/Thorium attachment does not expose a working loopback browser debugging endpoint. Start that browser yourself with remote debugging enabled. It is never launched or modified automatically.');
       if (!this.browser) {
         const executable = this.dependencies.locateExecutable?.() ?? findChrome(this.config);
         await unlink(path.join(this.profile, 'DevToolsActivePort')).catch(() => {});
@@ -222,11 +281,12 @@ export class BrowserSession {
         this.actualHeadless = /HeadlessChrome/i.test(version.userAgent);
         await session.detach();
       } catch { this.actualHeadless = this.config.headless; }
-      if (!this.config.headless && this.actualHeadless) throw new ForumError('BROWSER_MODE_MISMATCH', 'The dedicated profile is already running headless. Close that dedicated session with close_session or the close-session command before starting visible auth.');
+      if (!this.attached && !this.config.headless && this.actualHeadless) throw new ForumError('BROWSER_MODE_MISMATCH', 'The dedicated profile is already running headless. Close that dedicated session with close_session or the close-session command before starting visible auth.');
+      }
       }
       if (!this.context) throw new ForumError('BROWSER_START_FAILED', 'The engine did not expose its dedicated browser context.');
-      this.page = this.context.pages().find(page => safeDocumentUrl(page.url()))
-        ?? this.context.pages().find(page => page.url() === 'about:blank')
+      this.page = this.context.pages().find(page => !page.isClosed() && safeDocumentUrl(page.url()))
+        ?? (!this.attached ? this.context.pages().find(page => !page.isClosed() && page.url() === 'about:blank') : undefined)
         ?? await this.context.newPage();
       const connectedPage = this.page;
       this.page.setDefaultTimeout(this.config.timeoutMs);
@@ -316,15 +376,16 @@ export class BrowserSession {
     return snapshot;
   }
 
-  private readable(snapshot: Snapshot): BrowserResult {
+  private readable(snapshot: Snapshot, requestedUrl = this.requestedUrl ?? snapshot.sourceUrl): BrowserResult {
     if (snapshot.access === 'challenge') {
-      this.pendingChallenge = this.requestedUrl ?? snapshot.sourceUrl;
+      this.pendingChallenge = requestedUrl;
       this.challengeDocument = snapshot.sourceUrl;
-      throw new ForumError('CHALLENGE_REQUIRED', this.actualHeadless
+      throw new ForumError('CHALLENGE_REQUIRED', this.attached
+        ? 'Complete the normal site verification in the explicitly attached browser, then retry. The server never restarts or closes that browser.' : this.actualHeadless
         ? 'This browser profile requires normal site verification. Stop this MCP, close its dedicated headless browser, run auth with a visible browser, then reconnect. No solver or automatic visible fallback is used.'
         : 'Complete the normal Cloudflare verification in the dedicated browser window, then retry the same tool. The verification page is preserved.', { url: this.pendingChallenge, headless: this.actualHeadless });
     }
-    if (snapshot.access === 'login_required') throw new ForumError('LOGIN_REQUIRED', 'The requested forum page requires sign-in. This server never fills credentials or automates sign-in.', { url: this.requestedUrl ?? snapshot.sourceUrl });
+    if (snapshot.access === 'login_required') throw new ForumError('LOGIN_REQUIRED', 'The requested forum page requires sign-in. This server never fills credentials or automates sign-in.', { url: requestedUrl });
     if (snapshot.access === 'rate_limited') {
       this.cooldownUntil = Math.max(this.cooldownUntil, Date.now() + 1000);
       throw new ForumError('RATE_LIMITED', 'The forum rate-limited the browser session.', { retryAfterMs: this.cooldownUntil - Date.now() });
@@ -385,6 +446,26 @@ export class BrowserSession {
     }
   }
 
+  private async document(page: Page, url: string, fresh: boolean): Promise<BrowserResult> {
+    const currentUrl = safeDocumentUrl(page.url());
+    if (this.pendingChallenge === url && [url, this.challengeDocument].includes(currentUrl)) return this.readable(await this.inspect(page), url);
+    const current = currentUrl ? await this.snapshot(page) : undefined;
+    if (current && currentUrl === url && (current.access === 'challenge' || !fresh && this.config.cacheTtlMs > 0 && Date.now() - Date.parse(current.fetchedAt) <= this.config.cacheTtlMs)) return this.readable(current, url);
+    if (this.config.browserFetch && current?.access === 'ready') {
+      await this.pace();
+      const fetched = await readInBrowser(page, url, this.config.timeoutMs, fresh, this.config.maxResponseBytes);
+      if (fetched.ok) {
+        if (fetched.status === 429 || fetched.status === 503 && fetched.retryAfter) this.cooldownUntil = Math.max(this.cooldownUntil, Date.now() + browserRetryAfter(fetched.retryAfter));
+        const access = browserAccess(fetched.html, fetched.status, fetched.cloudflareChallenge);
+        // A fetch cannot display verification. Leave its result separate from the current DOM.
+        if (access !== 'challenge') return this.readable({ html: fetched.html, sourceUrl: fetched.url, fetchedAt: fetched.fetchedAt, encoding: fetched.encoding, cacheHit: false, transport: 'browser_fetch', httpStatus: fetched.status, httpStatusSource: 'browser_fetch_response', access }, url);
+      } else if (fetched.reason === 'too_large') throw new ForumError('RESPONSE_TOO_LARGE', 'The browser response exceeds the configured byte limit.', { maxResponseBytes: this.config.maxResponseBytes });
+      else if (fetched.reason === 'timeout') throw new ForumError('TIMEOUT', 'The same-origin browser read did not finish within the configured timeout.');
+      else if (fetched.reason === 'invalid_encoding') throw new ForumError('INVALID_ENCODING', 'The same-origin browser response has an unsupported or malformed encoding.');
+    }
+    return this.navigate(page, url);
+  }
+
   read(input: string, options: { fresh?: boolean } = {}): Promise<BrowserResult> {
     const url = publicReadUrl(input).href;
     const generation = this.cacheGeneration;
@@ -392,12 +473,7 @@ export class BrowserSession {
       const cached = this.cache.get(url);
       if (!options.fresh && cached && cached.expiresAt > Date.now()) return { ...cached.result, cacheHit: true };
       const page = await this.start();
-      let result: BrowserResult;
-      if (this.pendingChallenge === url && [url, this.challengeDocument].includes(safeDocumentUrl(page.url()))) result = this.readable(await this.inspect(page));
-      else if (!options.fresh && safeDocumentUrl(page.url()) === url) {
-        const current = await this.snapshot(page);
-        result = current.access === 'challenge' || this.config.cacheTtlMs > 0 && Date.now() - Date.parse(current.fetchedAt) <= this.config.cacheTtlMs ? this.readable(current) : await this.navigate(page, url);
-      } else result = await this.navigate(page, url);
+      const result = await this.document(page, url, options.fresh ?? false);
       if (generation === this.cacheGeneration) this.remember(url, result);
       return { ...result };
     });
@@ -415,7 +491,7 @@ export class BrowserSession {
   }
 
   private baseStatus(): Omit<SessionStatus, 'state' | 'authenticated' | 'authenticationEvidence'> {
-    return { headless: this.actualHeadless, browserOwnership: 'managed', browserEngine: this.config.browserEngine, reusedBrowser: this.reused, persistentProfile: true, profileDataExcludedFromResults: true, keepBrowserAlive: this.config.keepBrowserAlive, retryAfterMs: Math.max(0, this.cooldownUntil - Date.now()), pendingReads: this.pending, cacheEntries: this.cache.size, cacheBytes: this.cacheBytes, httpStatus: this.lastStatus || null, httpStatusSource: this.lastStatusSource };
+    return { headless: this.actualHeadless, browserOwnership: this.attached ? 'attached' : 'managed', browserEngine: this.config.browserEngine, reusedBrowser: this.reused, persistentProfile: true, profileDataExcludedFromResults: true, keepBrowserAlive: this.attached || this.config.keepBrowserAlive, retryAfterMs: Math.max(0, this.cooldownUntil - Date.now()), pendingReads: this.pending, cacheEntries: this.cache.size, cacheBytes: this.cacheBytes, httpStatus: this.lastStatus || null, httpStatusSource: this.lastStatusSource };
   }
 
   private async statusInPage(page: Page): Promise<SessionStatus> {
@@ -427,7 +503,7 @@ export class BrowserSession {
     const guest = controls.find('form[action*="action=login"],a[href*="action=login"]').filter((_, element) => $(element).parents('#forumposts,.post,.inner,blockquote,.quote,pre,code').length === 0).length > 0;
     if (snapshot.access === 'challenge') { this.pendingChallenge = this.requestedUrl ?? snapshot.sourceUrl; this.challengeDocument = snapshot.sourceUrl; }
     return { ...this.baseStatus(), state: snapshot.access, authenticated: snapshot.access === 'ready' ? logout ? true : guest ? false : null : null, authenticationEvidence: snapshot.access === 'ready' && logout ? 'logout_control' : snapshot.access === 'ready' && guest ? 'guest_login_control' : 'unknown', url: snapshot.sourceUrl, fetchedAt: snapshot.fetchedAt,
-      ...(snapshot.access === 'challenge' ? { guidance: this.actualHeadless ? 'Close the dedicated headless browser, run auth with a visible browser and complete normal site verification before retrying.' : 'Complete the normal verification in the dedicated browser window, then retry. No challenge is solved automatically.' } : {}),
+      ...(snapshot.access === 'challenge' ? { guidance: this.attached ? 'Complete normal site verification in the explicitly attached browser, then retry. The server never launches, replaces or closes that browser.' : this.actualHeadless ? 'Close the dedicated headless browser, run auth with a visible browser and complete normal site verification before retrying.' : 'Complete the normal verification in the dedicated browser window, then retry. No challenge is solved automatically.' } : {}),
     };
   }
 
@@ -445,13 +521,21 @@ export class BrowserSession {
     return { clearedEntries, cacheEntries: 0, cacheBytes: 0, persistentContentStorage: false };
   }
 
-  private async detach(closeBrowser: boolean): Promise<boolean> {
+  private async removeListeners(): Promise<void> {
     const browser = this.browser;
     const page = this.page;
     if (page && this.navigationListener) page.off('response', this.navigationListener);
     if (page && this.downloadListener) page.off('download', this.downloadListener);
     if (page && this.routeListener) await page.unroute('**/*', this.routeListener).catch(() => {});
     if (browser && this.disconnectedListener) browser.off('disconnected', this.disconnectedListener);
+    this.navigationListener = undefined; this.downloadListener = undefined; this.routeListener = undefined; this.disconnectedListener = undefined;
+  }
+
+  private async detach(closeBrowser: boolean): Promise<boolean> {
+    // Ownership supersedes keep-alive settings, including explicit close_session.
+    if (this.attached) closeBrowser = false;
+    const browser = this.browser;
+    await this.removeListeners();
     let closed = false;
     if (this.config.browserEngine === 'camoufox') {
       if (this.context) { await this.context.close().catch(() => {}); closed = true; }

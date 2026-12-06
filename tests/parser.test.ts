@@ -108,3 +108,32 @@ test('RSS retains slug/exact-message references without assuming native topic ID
   assert.equal(result.items[0]?.publishedAt,'2025-10-20T08:00:00.000Z'); assert.equal(result.coverage.recentWindowOnly,true);
   assert.throws(()=>parseFeed(shell('HTML shell')),{code:'PARSE_ERROR'});
 });
+
+// Minimal authored fixtures reflecting template structures observed on 2026-12-06.
+test('current directory cards establish native parent IDs while child slugs stay explicit', () => {
+  const html=shell('<div id="boardindex_table"><div class="main_container"><div class="cat_bar"><h2 class="catbg">Security category</h2></div><div id="category_3_boards"><div id="board_7" class="up_contain"><div class="info"><a class="subject mobile_subject" id="b7" href="'+home+'web-security/">Synthetic web board</a></div><div class="children"><p><span><a href="'+home+'synthetic-child/">Synthetic child</a></span></p></div></div></div></div></div>');
+  assert.deepEqual(parseBoards(html).map(board=>({id:board.id,depth:board.depth,category:board.category})),[{id:7,depth:0,category:'Security category'},{id:null,depth:1,category:'Security category'}]);
+});
+test('current board cards parse label-first statistics exact opening IDs and template AI badges', () => {
+  const html=shell('<div id="topic_container"><div class="windowbg sticky"><div class="info info_block"><div><div class="message_index_title"><span><span id="msg_1001"><a href="'+topic+'">Synthetic topic</a><span class="u0ia-chip" title="Generado por IA">IA</span></span></span></div><p>Iniciado por <a href="'+profile+'">Researcher</a></p></div></div><div class="board_stats"><p>Respuestas: 1<br>Vistas: 22,368</p></div><div class="lastpost"><p><a href="'+topic+'#msg1002">Septiembre 22, 2021, 11:51:28 AM</a><br>por <a href="'+profile+'">Researcher</a></p></div></div></div>');
+  const item=parseBoard(html,home+'web-security/').topics[0]!;
+  assert.equal(item.id,null); assert.equal(item.openingMessageId,1001); assert.equal(item.replies,1); assert.equal(item.views,22368);
+  assert.equal(item.author.name,'Researcher'); assert.equal(item.provenance.aiStatus,'labeled_ai'); assert.equal(item.lastPost.date.localDateTime,'2021-09-22T11:51:28');
+});
+test('current message headers preserve exact msg lookup dates counter and machine label', () => {
+  const post=(messageId:number,counter:string,marker:string)=>'<div class="post_wrapper"><div class="poster"><ul><li class="poster-name"><h4><a href="'+profile+'">Synthetic author</a></h4></li></ul></div><div class="postarea"><div class="keyinfo"><div class="subject_title" id="subject_'+messageId+'"><a href="'+home+'index.php?msg='+messageId+'">Synthetic title</a></div><h5><a class="smalltext" href="'+home+'index.php?msg='+messageId+'">Diciembre 10, 2015, 01:10:21 AM</a><span class="page_number">'+counter+'</span><span id="modified_'+messageId+'" class="smalltext modified"></span></h5></div><div class="post"><div class="inner" id="msg_'+messageId+'">'+marker+'<div class="u0-topic-tags"><a href="'+home+'tema/security/">#security</a></div><p>Authored synthetic content</p><div class="u0r" data-msg="'+messageId+'"><button>react</button></div><div class="u0p4-bar"><a href="https://wa.me/">WhatsApp</a><a href="https://t.me/">Telegram</a></div></div></div></div></div>';
+  const html=shell('<form><input name="topic" type="hidden" value="101"></form><div id="forumposts">'+post(1001,'','<div class="u0ia-tag"><span>robot</span><b>Generado por IA</b> · synthetic disclaimer</div>')+post(1002,'#1','')+'</div>');
+  const result=parseTopic(html,topic,101); assert.deepEqual(result.messages.map(message=>message.ordinal),[0,1]);
+  assert.equal(result.messages[0]?.url,home+'index.php?msg=1001'); assert.equal(result.messages[0]?.published.localDateTime,'2015-12-10T01:10:21');
+  assert.equal(result.messages[0]?.provenance.aiStatus,'labeled_ai'); assert.equal(result.messages[1]?.provenance.aiStatus,'unknown');
+  assert.equal(result.messages[0]?.body.text,'Authored synthetic content'); assert.deepEqual(result.messages[0]?.body.links,[]);
+});
+test('current Prism code language comes from its code element rather than line-number UI', () => {
+  const body=parseBody('<pre class="line-numbers"><code class="language-yaml">service:\n  port: 80</code></pre>',topic);
+  assert.equal(body.codeBlocks[0]?.language,'yaml'); assert.equal(body.codeBlocks[0]?.text,'service:\n  port: 80');
+});
+test('native guest verification controls produce a typed restriction without solving or false emptiness', () => {
+  const form='<form action="'+home+'index.php?action=search2" method="post"><input name="search"><input name="search_vv[q][4]"></form>';
+  assert.throws(()=>parseSearch(shell(form),home+'index.php?action=search'),{code:'SEARCH_VERIFICATION_REQUIRED'});
+  assert.throws(()=>parseTopic(shell('<div class="errorbox">No estás autorizado para entrar a esta sección</div>','¡Un error ha ocurrido!'),topic,null),{code:'ACCESS_DENIED'});
+});

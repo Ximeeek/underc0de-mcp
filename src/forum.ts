@@ -3,10 +3,11 @@ import { type HttpResult } from './http.js';
 import type { ForumReadTransport } from './transport.js';
 import { parseBoard, parseBoards, parseFeed, parseSearch, parseTopic, type Body } from './parser.js';
 import { researchBoards, rankResearchBoard } from './research.js';
+import { requireNativeSearchAccess } from './search-capabilities.js';
 import { ORIGIN, boardPath, boardReference, id, offset, searchPath, topicPath, topicReference, type SearchOptions } from './urls.js';
 
 type ReadOptions = { fresh?: boolean; maxContentChars?: number };
-const source = (result: HttpResult) => ({ url: result.sourceUrl, fetchedAt: result.fetchedAt, cacheHit: result.cacheHit, encoding: result.encoding, transport: result.transport ?? 'http' });
+const source = (result: HttpResult) => ({ url: result.sourceUrl, fetchedAt: result.fetchedAt, cacheHit: result.cacheHit, encoding: result.encoding, transport: result.transport ?? 'http', httpStatus: result.httpStatus ?? null, httpStatusSource: result.httpStatusSource ?? 'unknown' });
 function integer(value: number, min: number, max: number, name: string): number {
   if (!Number.isInteger(value) || value < min || value > max) throw new ForumError('INVALID_ARGUMENT', `${name} must be between ${min} and ${max}.`);
   return value;
@@ -48,7 +49,7 @@ export class ForumClient {
   async status(fresh = true) {
     const response = await this.http.get('/foro/', { fresh });
     const boards = parseBoards(response.html);
-    return { service: 'underc0de-mcp', mode: 'live_public_read_only', accessVerified: boards.length > 0, publicBoards: boards.length, sampleBoardUrl: boards[0]?.url ?? null, source: source(response), transport: this.http.status(), limits: { publishedOperatorQuota: null, searchQueryEncoding: 'utf-8', upstreamSearchSemanticsVerified: false, pageSizesGuaranteed: false, timezoneVerified: false, persistentContentStorage: false, notes: ['Public HTML/RSS routes are unversioned and may change.', 'A successful status check verifies the directory, not every search or topic.', 'A recent reply does not make an old opening post current.'] } };
+    return { service: 'underc0de-mcp', mode: 'live_public_read_only', accessVerified: boards.length > 0, publicBoards: boards.length, sampleBoardUrl: boards[0]?.url ?? null, source: source(response), transport: this.http.status(), limits: { publishedOperatorQuota: null, searchQueryEncoding: 'utf-8', searchExecutedByStatus: false, pageSizesGuaranteed: false, timezoneVerified: false, persistentContentStorage: false, notes: ['Public HTML/RSS routes are unversioned and may change.', 'A successful status check verifies the directory, not every search or topic.', 'A recent reply does not make an old opening post current.'] } };
   }
 
   async listBoards(options: { relevantOnly?: boolean; fresh?: boolean } = {}) {
@@ -66,11 +67,42 @@ export class ForumClient {
   }
 
   async search(options: SearchOptions & { fresh?: boolean; maxSnippetChars?: number }) {
-    const response = await this.http.get(searchPath(options), { fresh: options.fresh });
+    const path = searchPath(options);
+    const form = await this.http.get('/foro/index.php?action=search', { fresh: options.fresh ?? true });
+    requireNativeSearchAccess(form.html, form.sourceUrl);
+    const response = await this.http.get(path, { fresh: options.fresh });
     const parsed = parseSearch(response.html, response.sourceUrl, options.start ?? 0);
     const limit = integer(options.maxSnippetChars ?? 1500, 100, 5000, 'maxSnippetChars');
     const results = parsed.results.map(result => ({ ...result, snippet: result.snippet.slice(0, limit), snippetOriginalLength: result.snippet.length, snippetTruncated: result.snippet.length > limit }));
     return { query: options.query.trim(), requestedFilters: { boardIds: options.boardIds ?? [], titleOnly: options.titleOnly ?? false, match: options.match ?? 'all', sort: options.sort ?? 'relevance', minAgeDays: options.minAgeDays ?? 0, maxAgeDays: options.maxAgeDays ?? 9999, author: options.author ?? '*' }, ...parsed, results, source: source(response) };
+  }
+
+  async searchBoardTitles(options: { board: number | string; query: string; start?: number; maxPages?: number; maxResults?: number; match?: 'all' | 'any'; fresh?: boolean }) {
+    if (typeof options.query !== 'string' || options.query.trim().length < 2 || options.query.trim().length > 200 || /[\x00-\x1f\x7f]/.test(options.query)) throw new ForumError('INVALID_ARGUMENT', 'Title query must contain 2–200 characters without control characters.');
+    if (options.match !== undefined && !['all', 'any'].includes(options.match)) throw new ForumError('INVALID_ARGUMENT', 'Unknown title matching mode.');
+    const normalize = (value: string) => value.normalize('NFKD').replace(/\p{M}/gu, '').toLocaleLowerCase('es');
+    const terms = [...new Set(normalize(options.query.trim()).split(/\s+/))];
+    if (terms.length > 16) throw new ForumError('INVALID_ARGUMENT', 'Use at most 16 title query terms.');
+    const maxPages = integer(options.maxPages ?? 1, 1, 3, 'maxPages'), maxResults = integer(options.maxResults ?? 30, 1, 120, 'maxResults');
+    const ref = boardReference(options.board), firstOffset = offset(options.start ?? ref.offset);
+    const pages: { offset: number; topics: number; source: ReturnType<typeof source> }[] = [];
+    const matches: (Awaited<ReturnType<ForumClient['listTopics']>>['topics'][number] & { matchedTerms: string[]; source: ReturnType<typeof source> })[] = [];
+    const seen = new Set<string>(), visited = new Set<number>();
+    let cursor: number | null = firstOffset;
+    for (let page = 0; page < maxPages && cursor !== null && !visited.has(cursor); page++) {
+      visited.add(cursor);
+      const listing = await this.listTopics({ board: options.board, start: cursor, fresh: options.fresh });
+      pages.push({ offset: cursor, topics: listing.topics.length, source: listing.source });
+      for (const topic of listing.topics) {
+        const key = topic.id === null ? topic.url : 'topic:' + topic.id;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const title = normalize(topic.title), matchedTerms = terms.filter(term => title.includes(term));
+        if (options.match === 'any' ? matchedTerms.length > 0 : matchedTerms.length === terms.length) matches.push({ ...topic, matchedTerms, source: listing.source });
+      }
+      cursor = listing.pagination.nextOffset;
+    }
+    return { method: 'bounded_board_title_scan', query: options.query.trim(), match: options.match ?? 'all', board: { id: ref.id, url: ORIGIN + boardPath(options.board, 0) }, results: matches.slice(0, maxResults), coverage: { exhaustive: false, nativeFullTextSearch: false, titleOnly: true, startingOffset: firstOffset, pagesScanned: pages.length, pages, distinctTopicsScanned: seen.size, matchingTopicsOnScannedPages: matches.length, matchingTopicsOmitted: Math.max(0, matches.length - maxResults), nextBoardOffset: cursor, resultTruncated: matches.length > maxResults, note: 'Only titles on these explicitly scanned board pages were searched. No message bodies, other boards or unvisited pages were searched. Listing dates describe last activity, not original publication.' } };
   }
 
   private async rawTopic(input: number | string, options: { start?: number; messageId?: number; fresh?: boolean } = {}) {

@@ -24,7 +24,8 @@
     "CHANGELOG.md",
     "docs",
     "mcp.example.json",
-    ".env.example"
+    ".env.example",
+    "mcp.thorium.example.json"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",

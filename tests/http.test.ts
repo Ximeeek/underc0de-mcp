@@ -19,7 +19,7 @@ async function fails(code: string, task: Promise<unknown>) {
 }
 
 test('allows only public read routes, preserving raw SMF query bytes', () => {
-  for (const path of ['/foro/', '/foro/index.php', '/foro/search/', '/foro/synthetic-board/', '/foro/synthetic-board/synthetic-topic/', '/foro/synthetic-board/synthetic-topic/msg9876/', '/foro/index.php?board=7.40', '/foro/index.php?topic=1234.msg9876#msg9876', '/foro/index.php?action=.xml;sa=recent;board=7;type=rss2;limit=3', '/foro/index.php?action=search2;search=programaci%C3%B3n;start=25;brd[7]=7;sort=ID_MSG%7Cdesc']) {
+  for (const path of ['/foro/', '/foro/index.php', '/foro/search/', '/foro/synthetic-board/', '/foro/synthetic-board/synthetic-topic/', '/foro/synthetic-board/synthetic-topic/msg9876/', '/foro/index.php?board=7.40', '/foro/index.php?topic=1234.msg9876#msg9876', '/foro/index.php?action=.xml;sa=recent;board=7;type=rss2;limit=3', '/foro/index.php?action=search2;search=programaci%C3%B3n;start=25;brd[7]=7;sort=id_msg%7Cdesc', '/foro/index.php?action=search2;search=xss;sort=num_replies%7Cdesc']) {
     const parsed = publicReadUrl(path);
     assert.equal(parsed.origin, FORUM_ORIGIN);
     assert.equal(parsed.hash, '');

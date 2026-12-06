@@ -47,6 +47,8 @@ export type Body = {
 };
 export function parseBody(html: string, base: string): Body {
   const $ = load('<section id="body-root">' + html + '</section>'), root = $('#body-root');
+  // Observed Underc0de template controls, outside the author's message content.
+  root.children('.u0r[data-msg],.u0p4-bar,.u0-topic-tags,.u0ia-tag').remove();
   root.find('script,style,noscript,iframe,object,embed,form').remove();
   const hiddenPattern = /You are not allowed to view links\.?\s*(?:Register or Login)?/gi;
   const hiddenCount = [...root.text().matchAll(hiddenPattern)].length;
@@ -61,8 +63,9 @@ export function parseBody(html: string, base: string): Body {
   const codeBlocks: Body['codeBlocks'] = [];
   root.find('pre,.bbc_code,div.code').filter((_, e) => $(e).parents('pre,.bbc_code,div.code').length === 0).each((_, e) => {
     const el = $(e), classes = (el.attr('class') ?? '').split(/\s+/);
-    const languageClass = classes.find(value => /^(?:language-|lang-)/.test(value));
-    const language = languageClass?.replace(/^(?:language-|lang-)/, '') ?? classes.find(value => !['code', 'bbc_code', 'geshi', 'prettyprint', 'linenums'].includes(value)) ?? null;
+    const codeClasses = (el.find('code').first().attr('class') ?? '').split(/\s+/);
+    const languageClass = [...classes, ...codeClasses].find(value => /^(?:language-|lang-)/.test(value));
+    const language = languageClass?.replace(/^(?:language-|lang-)/, '') ?? classes.find(value => !['code', 'bbc_code', 'geshi', 'prettyprint', 'linenums', 'line-numbers'].includes(value)) ?? null;
     const lines = el.is('pre') ? el.find('ol > li') : $();
     const text = lines.length ? lines.map((_, li) => plain($, $(li), true)).get().join('\n') : plain($, el, true);
     codeBlocks.push({ language, text, quoted: el.parents('div.quote,blockquote,.bbc_quote').length > 0 });
@@ -83,11 +86,12 @@ function author($: CheerioAPI, area: Selection) {
   return { name: clean(link.text()) || clean(area.find('.username,h4').first().text()) || null, profileUrl: publicLink(link.attr('href')) };
 }
 function pageError($: CheerioAPI): void {
-  const title = clean($('title').text());
+  const title = clean($('title').text()).replace(/^[¡!¿?]+|[¡!¿?]+$/g, '');
   if (/^(?:Just a moment|Attention Required|Access denied)/i.test(title) && /cloudflare|challenge-platform|cf-chl/i.test($.html())) throw new ForumError('CHALLENGE_REQUIRED', 'The forum returned a verification page, not readable forum content.');
   if (!$('#forumposts .post_wrapper .inner').length && /^(?:Un error ha ocurrido|Se ha producido un error|Error|Iniciar sesi[oó]n|Ingresar)(?:\s*[-|].*)?\s*$/i.test(title)) {
     const message = clean($('.error,.errorbox,#fatal_error,.windowbg').first().text());
-    if (/no existe|fuera de tus l[ií]mites|no tienes acceso|no est[aá] disponible/i.test(message)) throw new ForumError('NOT_FOUND', 'The requested public board/topic is missing or inaccessible.');
+    if (/no est[aá]s autorizado|no tienes acceso/i.test(message)) throw new ForumError('ACCESS_DENIED', 'The forum denied access to this resource. It is not an empty result.');
+    if (/no existe|fuera de tus l[ií]mites|no est[aá] disponible/i.test(message)) throw new ForumError('NOT_FOUND', 'The requested public board/topic is missing or inaccessible.');
     throw new ForumError('UPSTREAM_PAGE_ERROR', 'The forum returned an error or login page, not public forum content.');
   }
 }
@@ -122,10 +126,21 @@ export function parseBoards(html: string) {
   const $ = load(html); pageError($);
   const boards: { id: number | null; name: string; url: string; depth: number; category: string | null }[] = [], seen = new Set<string>();
   let category: string | null = null;
-  const add = (raw: string | undefined, name: string, depth: number, group: string | null) => {
+  const add = (raw: string | undefined, name: string, depth: number, group: string | null, nativeId: number | null = null) => {
     const link = boardLink(raw, FORUM_HOME + 'index.php'); if (!link || !name || seen.has(link.ref.path)) return;
-    seen.add(link.ref.path); boards.push({ id: link.ref.id, name, url: ORIGIN + link.ref.path, depth, category: group });
+    if (nativeId && link.ref.id && nativeId !== link.ref.id) throw new ForumError('PARSE_ERROR', 'The directory board ID conflicts with its native link.');
+    seen.add(link.ref.path); boards.push({ id: nativeId ?? link.ref.id, name, url: ORIGIN + link.ref.path, depth, category: group });
   };
+  // Current Underc0de/SMF 2.1 directory: one ID-bearing card per parent board.
+  $('#boardindex_table [id^=board_]').filter((_, e) => /^board_[1-9]\d*$/.test($(e).attr('id') ?? '')).each((_, e) => {
+    const row = $(e), subject = row.children('.info').children('a.subject').first();
+    const group = clean(row.closest('.main_container').children('.cat_bar').first().text()) || null;
+    const boardId = Number(row.attr('id')!.slice(6));
+    if (!Number.isSafeInteger(boardId) || boardId > 2_147_483_647) return;
+    add(subject.attr('href'), clean(subject.text()), 0, group, boardId);
+    row.children('.children').find('a[href]').each((_, child) => { add($(child).attr('href'), clean($(child).text()), 1, group); });
+  });
+  if (boards.length) return boards;
   $('select[name=jumpto],select#jump_to').first().find('option').each((_, e) => {
     const value = $(e).attr('value') ?? '', text = clean($(e).text()), group = $(e).parent('optgroup').attr('label');
     if (/^#(?:\d+|c\d+)$/.test(value) || $(e).attr('disabled') !== undefined) { category = text; return; }
@@ -136,24 +151,28 @@ export function parseBoards(html: string) {
   if (!boards.length) throw new ForumError('PARSE_ERROR', 'Expected identifiable public board rows or a board jump-list. No boards are inferred from unrelated links.');
   return boards;
 }
+export type MachineProvenance = { aiStatus: 'labeled_ai' | 'unknown'; translationStatus: 'unknown'; classificationBasis: 'forum_ai_badge' | 'no_verified_machine_content_marker' };
+const provenance = (ai: boolean): MachineProvenance => ({ aiStatus: ai ? 'labeled_ai' : 'unknown', translationStatus: 'unknown', classificationBasis: ai ? 'forum_ai_badge' : 'no_verified_machine_content_marker' });
 export function parseBoard(html: string, sourceUrl: string, start = 0) {
   const $ = load(html); pageError($);
-  const topics: { id: number | null; title: string; url: string; author: ReturnType<typeof author>; replies: number | null; views: number | null; pinned: boolean; locked: boolean; lastPost: { date: ForumDate; author: ReturnType<typeof author>; url: string | null } }[] = [], seen = new Set<string>();
-  $('#messageindex .topic_table tbody tr,#messageindex table.table_grid tbody tr,.topic_table tbody tr,#topic_container > [id^=topic_]').each((_, row) => {
-    const area = $(row), subject = area.find('.subject').first(); if (!subject.length) return;
+  const topics: { id: number | null; title: string; url: string; openingMessageId: number | null; author: ReturnType<typeof author>; replies: number | null; views: number | null; pinned: boolean; locked: boolean; provenance: MachineProvenance; lastPost: { date: ForumDate; author: ReturnType<typeof author>; url: string | null } }[] = [], seen = new Set<string>();
+  $('#messageindex .topic_table tbody tr,#messageindex table.table_grid tbody tr,.topic_table tbody tr,#topic_container > [id^=topic_],#topic_container > .windowbg').each((_, row) => {
+    const area = $(row), subject = area.find('.message_index_title,.subject').first(); if (!subject.length) return;
     let selected: ReturnType<typeof topicLink> = null, selectedText = '';
     subject.find('a[href]').each((_, e) => { if (selected) return; const candidate = topicLink($(e).attr('href'), sourceUrl); if (candidate && clean($(e).text())) { selected = candidate; selectedText = clean($(e).text()); } });
     const selectedLink = selected as ReturnType<typeof topicLink>; if (!selectedLink || seen.has(selectedLink.ref.path)) return; seen.add(selectedLink.ref.path);
-    const last = area.find('.lastpost,.last_post').first(), stats = clean(area.find('.stats').text());
-    const replies = /([\d.,\s]+)\s*(?:Respuestas|Replies)/i.exec(stats), views = /([\d.,\s]+)\s*(?:Vistas|Visitas|Views)/i.exec(stats);
-    const date = clean(last.find('time').first().text()) || clean(last.contents().filter((_, e) => e.type === 'text').text()) || clean(last.find('.smalltext').first().text());
+    const last = area.find('.lastpost,.last_post').first(), stats = clean(area.find('.board_stats,.stats').text());
+    const replies = /(?:Respuestas|Replies)\s*:\s*([\d.,\s]+)/i.exec(stats) ?? /([\d.,\s]+)\s*(?:Respuestas|Replies)/i.exec(stats), views = /(?:Vistas|Visitas|Views)\s*:\s*([\d.,\s]+)/i.exec(stats) ?? /([\d.,\s]+)\s*(?:Vistas|Visitas|Views)/i.exec(stats);
+    const lastMessageLink = last.find('a[href]').filter((_, e) => ((candidate) => candidate !== null && candidate.ref.messageId !== null)(topicLink($(e).attr('href'), sourceUrl))).first();
+    const date = clean(last.find('time').first().text()) || clean(lastMessageLink.text()) || clean(last.contents().filter((_, e) => e.type === 'text').text()) || clean(last.find('.smalltext').first().text());
     const icons = area.find('img').map((_, e) => ($(e).attr('src') ?? '') + ' ' + ($(e).attr('alt') ?? '')).get().join(' ');
-    topics.push({ id: selectedLink.ref.id, title: selectedText, url: selectedLink.url, author: author($, subject), replies: replies ? numericCount(replies[1]!) : numericCount(area.find('.replies').text()), views: views ? numericCount(views[1]!) : numericCount(area.find('.views').text()), pinned: /(?:sticky|pinned|fijado)/i.test(area.attr('class') ?? '') || /sticky|pinned/i.test(icons), locked: /(?:locked|lock\.)/i.test(icons + ' ' + (area.attr('class') ?? '')), lastPost: { date: forumDate(date), author: author($, last), url: publicLink(last.find('a[href]').filter((_, e) => ((candidate) => candidate !== null && candidate.ref.messageId !== null)(topicLink($(e).attr('href'), sourceUrl))).first().attr('href'), sourceUrl) } });
+    const opening = /^msg_([1-9]\d*)$/.exec(subject.find('[id^=msg_]').first().attr('id') ?? '');
+    topics.push({ id: selectedLink.ref.id, title: selectedText, url: selectedLink.url, openingMessageId: opening && Number(opening[1]) <= 2_147_483_647 ? Number(opening[1]) : null, author: author($, area.find('.info').first().length ? area.find('.info').first() : subject), replies: replies ? numericCount(replies[1]!) : numericCount(area.find('.replies').text()), views: views ? numericCount(views[1]!) : numericCount(area.find('.views').text()), pinned: /(?:sticky|pinned|fijado)/i.test(area.attr('class') ?? '') || /sticky|pinned/i.test(icons), locked: /(?:locked|lock\.)/i.test(icons + ' ' + (area.attr('class') ?? '')), provenance: provenance(subject.find('.u0ia-chip[title="Generado por IA"]').length > 0), lastPost: { date: forumDate(date), author: author($, last), url: publicLink(lastMessageLink.attr('href'), sourceUrl) } });
   });
   if (!topics.length && !/No hay mensajes|No hay temas|Ning[uú]n tema|No topics/i.test($('#messageindex,#topic_container').text())) throw new ForumError('PARSE_ERROR', 'Expected identifiable native topic rows or an explicit empty-board marker.');
   return { title: clean($('title').text()), topics, pagination: pagination($, 'board', start), countSemantics: 'replies excludes the opening message; lastPost is not the original publication date' };
 }
-export type ParsedMessage = { id: number; url: string; ordinal: number | null; subject: string; author: ReturnType<typeof author>; published: ForumDate; modifiedRaw: string | null; body: Body; provenance: { aiStatus: 'unknown'; translationStatus: 'unknown'; classificationBasis: 'no_verified_machine_content_marker' } };
+export type ParsedMessage = { id: number; url: string; ordinal: number | null; subject: string; author: ReturnType<typeof author>; published: ForumDate; modifiedRaw: string | null; body: Body; provenance: MachineProvenance };
 export function parseTopic(html: string, sourceUrl: string, topicId: number | null, start = 0) {
   const $ = load(html); pageError($);
   const canonicalLink = publicLink($('link[rel=canonical]').attr('href'), sourceUrl), canonical = topicLink(canonicalLink ?? sourceUrl, sourceUrl);
@@ -176,9 +195,9 @@ export function parseTopic(html: string, sourceUrl: string, topicId: number | nu
     if (!url && verifiedId) url = ORIGIN + topicPath(verifiedId, 0, messageId);
     if (!url) return;
     seen.add(messageId);
-    const stamp = clean(header.find('.smalltext,time').first().text()), ordinal = /(?:Respuesta|Reply)\s*#(\d+)/i.exec(stamp);
+    const stamp = clean(header.find('a.smalltext,time,.smalltext').first().text()), counter = header.find('.page_number').first(), ordinal = /(?:Respuesta|Reply)\s*#(\d+)/i.exec(stamp) ?? /#\s*(\d+)/.exec(clean(counter.text()));
     const modified = clean(area.find('.modified,.lastedit,[id^=modified_]').first().text());
-    messages.push({ id: messageId, url, ordinal: ordinal ? Number(ordinal[1]) : /(?:«|^)\s*(?:en|on):/i.test(stamp) ? 0 : null, subject: exact?.text || clean(header.find('h5,h4,.subject').first().text()) || clean($('title').text()), author: author($, area.find('.poster').first()), published: forumDate(stamp), modifiedRaw: modified || null, body: parseBody(body.html() ?? '', sourceUrl), provenance: { aiStatus: 'unknown', translationStatus: 'unknown', classificationBasis: 'no_verified_machine_content_marker' } });
+    messages.push({ id: messageId, url, ordinal: ordinal ? Number(ordinal[1]) : counter.length > 0 && clean(counter.text()) === '' || /(?:«|^)\s*(?:en|on):/i.test(stamp) ? 0 : null, subject: exact?.text || clean(header.find('h5,h4,.subject').first().text()) || clean($('title').text()), author: author($, area.find('.poster').first()), published: forumDate(stamp), modifiedRaw: modified || null, body: parseBody(body.html() ?? '', sourceUrl), provenance: provenance(body.children('.u0ia-tag').filter((_, element) => /Generado por IA/i.test($(element).children('b').text())).length > 0) });
   });
   if (!messages.length) throw new ForumError('PARSE_ERROR', 'No attributable public messages with exact native message IDs were found. The topic may be inaccessible or its template may need a verified parser update.');
   const actual = messages[0]?.ordinal ?? start, nav = pagination($, 'topic', actual);
@@ -186,10 +205,15 @@ export function parseTopic(html: string, sourceUrl: string, topicId: number | nu
   let board: ReturnType<typeof boardLink> = null, boardName = '';
   breadcrumb.find('a[href]').each((_, e) => { const candidate = boardLink($(e).attr('href'), sourceUrl); if (candidate) { board = candidate; boardName = clean($(e).text()); } });
   const resolvedBoard = board as ReturnType<typeof boardLink>;
-  return { id: verifiedId, title: clean($('title').text()), url: canonical ? ORIGIN + topicPath(canonical.url, 0, null) : sourceUrl, board: { id: resolvedBoard?.ref.id ?? null, name: boardName || null, url: resolvedBoard?.url ?? null }, messages, pagination: nav, coverage: { pageOnly: true, completeTopic: nav.navigationFound && nav.offset === 0 && !nav.hasMore, threadModel: 'flat_chronological' as const, replyParentsKnown: false, originalMessageIncluded: messages.some(message => message.ordinal === 0), timeZoneKnown: false, nativeTopicIdVerified: verifiedId !== null, machineContentClassification: 'unknown_without_verified_markers', hiddenLinksDetected: messages.some(message => message.body.hiddenLinks?.detected) } };
+  return { id: verifiedId, title: clean($('title').text()), url: canonical ? ORIGIN + topicPath(canonical.url, 0, null) : sourceUrl, board: { id: resolvedBoard?.ref.id ?? null, name: boardName || null, url: resolvedBoard?.url ?? null }, messages, pagination: nav, coverage: { pageOnly: true, completeTopic: nav.navigationFound && nav.offset === 0 && !nav.hasMore, threadModel: 'flat_chronological' as const, replyParentsKnown: false, originalMessageIncluded: messages.some(message => message.ordinal === 0), timeZoneKnown: false, nativeTopicIdVerified: verifiedId !== null, machineContentClassification: 'forum_markers_only_unlabeled_unknown', hiddenLinksDetected: messages.some(message => message.body.hiddenLinks?.detected) } };
 }
 export function parseSearch(html: string, sourceUrl: string, start = 0) {
   const $ = load(html); pageError($);
+  const nativeSearchForms = $('form[action]').filter((_, element) => {
+    if ($(element).parents('#forumposts,.post,.inner,.list_posts,.bbc_quote,blockquote,.quote,pre,code').length) return false;
+    try { const action = new URL($(element).attr('action')!, sourceUrl), query = new URLSearchParams(action.search.slice(1).replace(/;/g, '&')); return action.origin === ORIGIN && action.pathname === '/foro/index.php' && query.get('action') === 'search2'; } catch { return false; }
+  });
+  if (nativeSearchForms.find('input[name^="search_vv["]').length) throw new ForumError('SEARCH_VERIFICATION_REQUIRED', 'The forum requires normal search verification in this session. No CAPTCHA or verification question is solved automatically.');
   const results: { topicId: number | null; messageId: number | null; title: string; topicUrl: string; messageUrl: string | null; board: { id: number | null; name: string }; author: ReturnType<typeof author>; topicAuthor: ReturnType<typeof author>; topicPublished: ForumDate; messagePublished: null; snippet: string; snippetAvailable: boolean; snippetOnly: true }[] = [], seen = new Set<string>();
   $('#search_results .core_posts,#search_results .search_result,#search_results .windowbg,#search_results .windowbg2,.search_results_posts > .windowbg,.search_results_posts > .windowbg2,#search_results .topic_table tr').each((_, e) => {
     const card = $(e); if (card.parents('.core_posts,.search_result,.search_results_posts > .windowbg,.search_results_posts > .windowbg2').length) return;

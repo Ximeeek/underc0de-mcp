@@ -39,13 +39,14 @@ test('Camoufox requires a preinstalled executable, reuses its context and closes
   await writeFile(path.join(packageDirectory, 'package.json'), JSON.stringify({ type: 'module', main: 'index.js' }));
   const entryPoint = path.join(packageDirectory, 'index.js');
   await writeFile(entryPoint, `
-export const state = { launches: 0, closes: 0, failSetup: false, options: null };
+export const state = { launches: 0, closes: 0, failSetup: false, options: null, pages: [] };
 export const DefaultAddons = { syntheticAddon: 'disabled' };
 export async function Camoufox(options) {
   state.launches++; state.options = options;
-  const page = { isClosed: () => false, url: () => 'https://underc0de.org/foro/', content: async () => '<title>Underc0de</title><div id="boardindex_table">Public boards</div>', evaluate: async () => Date.now(), setDefaultTimeout() { if (state.failSetup) throw Error('fixture setup failure'); }, on() {}, off() {}, route: async () => {}, unroute: async () => {} };
+  const makePage = () => ({ closed: false, isClosed() { return this.closed; }, url: () => 'https://underc0de.org/foro/', content: async () => '<title>Underc0de</title><div id="boardindex_table">Public boards</div>', evaluate: async () => Date.now(), setDefaultTimeout() { if (state.failSetup) throw Error('fixture setup failure'); }, on() {}, off() {}, route: async () => {}, unroute: async () => {} });
+  state.pages = [makePage()];
   // Persistent contexts may have no Browser object. They must still be reused and closed.
-  return { browser: () => null, pages: () => [page], close: async () => { state.closes++; } };
+  return { browser: () => null, pages: () => state.pages, newPage: async () => { const page = makePage(); state.pages.push(page); return page; }, close: async () => { state.closes++; } };
 }
 `);
   const modelDir = await fakePreparedModel(packageDirectory);
@@ -67,6 +68,11 @@ export async function Camoufox(options) {
     assert.equal(status.keepBrowserAlive, false);
     await session.openSession();
     assert.equal(runtime.state.launches, 1);
+    runtime.state.pages[0].closed = true;
+    assert.equal((await session.openSession()).state, 'ready');
+    assert.equal(runtime.state.launches, 1, 'a closed tab must not leak and replace its existing Camoufox context');
+    assert.equal(runtime.state.pages.length, 2);
+    assert.equal(runtime.state.closes, 0);
     assert.equal(runtime.state.options.humanize, false);
     assert.deepEqual(runtime.state.options.exclude_addons, ['syntheticAddon']);
     assert.deepEqual(runtime.state.options.addons, []);

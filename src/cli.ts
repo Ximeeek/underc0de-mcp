@@ -7,11 +7,11 @@ import { createServer, VERSION } from './server.js';
 
 async function main() {
   const command = process.argv[2] ?? 'serve';
-  if (['--help', '-h', 'help'].includes(command)) { console.log('underc0de-mcp ' + VERSION + '\n\nCommands:\n  serve          Start the stdio MCP server (default)\n  doctor         Validate local configuration without network\n  check          Verify actual public forum directory access\n  auth           Open the dedicated visible verification session\n  close-session  Close the dedicated browser, retaining its profile\n  --version      Print the version\n\nNode.js >=22. See README.md for browser prerequisites.'); return; }
+  if (['--help', '-h', 'help'].includes(command)) { console.log('underc0de-mcp ' + VERSION + '\n\nCommands:\n  serve          Start the stdio MCP server (default)\n  doctor         Validate local configuration without network\n  check          Verify actual public forum directory access\n  auth           Open the dedicated visible verification session\n  close-session  Close a managed browser or detach from an attached one\n  --version      Print the version\n\nNode.js >=22. See README.md for browser prerequisites.'); return; }
   if (['--version', '-v'].includes(command)) { console.log(VERSION); return; }
   if (!['serve', 'doctor', 'check', 'auth', 'close-session'].includes(command)) throw new ForumError('INVALID_ARGUMENT', 'Unknown command. Use --help.');
   const config = loadConfig(command === 'auth' ? { ...process.env, UNDERC0DE_TRANSPORT: 'browser', UNDERC0DE_HEADLESS: 'false', UNDERC0DE_KEEP_BROWSER_ALIVE: process.env.UNDERC0DE_BROWSER_ENGINE === 'camoufox' ? 'false' : 'true' } : process.env);
-  if (command === 'doctor') { console.log(JSON.stringify({ ok: true, version: VERSION, node: process.version, config, dotenvAutoload: false, persistentContentStorage: false, browserProfileContainsPrivateSessionData: true }, null, 2)); return; }
+  if (command === 'doctor') { console.log(JSON.stringify({ ok: true, version: VERSION, node: process.version, config: { ...config, ...(config.attachProfileDir ? { attachProfileDir: '[configured personal profile]' } : {}), ...(config.cdpEndpoint ? { cdpEndpoint: '[configured loopback endpoint]' } : {}) }, dotenvAutoload: false, persistentContentStorage: false, browserProfileContainsPrivateSessionData: true }, null, 2)); return; }
   const { server, forum, transport } = createServer(config);
   if (command === 'close-session') { try { console.log(JSON.stringify({ ok: true, data: await transport.closeSession() }, null, 2)); } finally { await server.close(); } return; }
   if (command === 'check') { try { console.log(JSON.stringify({ ok: true, data: await forum.status(true) }, null, 2)); } finally { await server.close(); } return; }
@@ -35,6 +35,14 @@ async function main() {
   }
   const io = new StdioServerTransport();
   await server.connect(io);
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { void server.close().finally(() => { process.exitCode = 0; }); });
+  let shutdown: Promise<void> | undefined;
+  const stop = () => {
+    shutdown ??= server.close();
+    void shutdown.catch(error => { process.stderr.write(JSON.stringify({ ok: false, error: errorDetails(error) }) + '\n'); process.exitCode = 1; });
+  };
+  // MCP clients close stdin before escalating to process termination. On Windows a
+  // forced SIGTERM skips asynchronous cleanup, leaving a stale session lock.
+  process.stdin.once('end', stop);
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, stop);
 }
 main().catch(error => { process.stderr.write(JSON.stringify({ ok: false, error: errorDetails(error) }) + '\n'); process.exitCode = 1; });

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { BrowserSession, browserAccess, browserEndpoint, browserNavigationAllowed, browserRetryAfter } from '../src/browser.js';
-import { loadConfig, type Config } from '../src/config.js';
+import { BrowserSession, browserAccess, browserEndpoint, browserNavigationAllowed, browserRetryAfter, resolveCdpEndpoint } from '../src/browser.js';
+import { loadConfig, validateCdpEndpoint, type Config } from '../src/config.js';
+import type { BrowserReadResult } from '../src/browser-read.js';
 
 const HOME = 'https://underc0de.org/foro/';
 const readableHtml = '<html><head><title>Underc0de</title></head><body><header><a href="/foro/index.php?action=login">Login</a></header><div id="boardindex_table">Public board</div></body></html>';
@@ -20,12 +21,18 @@ class FakePage extends EventEmitter {
   throwOnSetup = false;
   gate?: Promise<void>;
   headless = false;
+  browserFetches = 0;
+  fetchResult: BrowserReadResult = { ok: false, reason: 'network_error' };
   routeHandler?: (route: unknown) => Promise<void>;
+  closed = false;
   url() { return this.currentUrl; }
-  isClosed() { return false; }
+  isClosed() { return this.closed; }
   setDefaultTimeout() { if (this.throwOnSetup) throw new Error('fixture setup error'); }
   async content() { await this.gate; return this.html; }
-  async evaluate() { return Date.now(); }
+  async evaluate(_fn?: unknown, args?: { target?: string }) {
+    if (args?.target) { this.browserFetches++; return this.fetchResult; }
+    return { origin: Date.now(), status: 0 };
+  }
   mainFrame() { return this; }
   async route(_pattern: string, callback: (route: unknown) => Promise<void>) { this.routeHandler = callback; }
   async unroute() { this.routeHandler = undefined; }
@@ -36,19 +43,24 @@ class FakePage extends EventEmitter {
   async goto(url: string) { this.currentUrl = url; this.navigations++; const response = this.response(); this.emit('response', response); return response; }
 }
 
-async function fixture(overrides: Partial<Config> = {}) {
+async function fixture(overrides: Partial<Config> = {}, attachment?: 'profile' | 'cdp') {
   const directory = await mkdtemp(path.join(tmpdir(), 'underc0de-browser-test-'));
   const config: Config = { ...loadConfig({ UNDERC0DE_DATA_DIR: directory }), requestIntervalMs: 0, challengeWaitMs: 0, ...overrides };
-  const profile = path.join(directory, 'chrome-profile');
-  await mkdir(profile, { recursive: true });
-  await writeFile(path.join(profile, 'DevToolsActivePort'), '1024\n/devtools/browser/fixture-endpoint\n');
+  const profile = path.join(directory, attachment === 'profile' ? 'explicit-personal-profile' : 'chrome-profile');
+  if (attachment === 'profile') config.attachProfileDir = profile;
+  if (attachment === 'cdp') config.cdpEndpoint = 'ws://127.0.0.1:1024/devtools/browser/fixture-endpoint';
+  if (attachment !== 'cdp') {
+    await mkdir(profile, { recursive: true });
+    await writeFile(path.join(profile, 'DevToolsActivePort'), '1024\n/devtools/browser/fixture-endpoint\n');
+  }
   const page = new FakePage();
+  const pages = [page];
   const metrics = { connections: 0, disconnects: 0, closes: 0, launches: 0 };
   const emitter = new EventEmitter();
   let connected = false;
   const browser = Object.assign(emitter, {
     isConnected: () => connected,
-    contexts: () => [{ pages: () => [page as unknown as Page], newPage: async () => { throw new Error('unexpected new page'); } }],
+    contexts: () => [{ pages: () => pages as unknown as Page[], newPage: async () => { const next = new FakePage(); pages.push(next); return next as unknown as Page; } }],
     newBrowserCDPSession: async () => ({ send: async (command: string) => { if (command === 'Browser.close') { metrics.closes++; connected = false; } return { userAgent: page.headless ? 'HeadlessChrome/fixture' : 'Chrome/fixture' }; }, detach: async () => {} }),
     close: async () => { metrics.disconnects++; connected = false; },
   }) as unknown as Browser;
@@ -57,8 +69,31 @@ async function fixture(overrides: Partial<Config> = {}) {
     launch: () => { metrics.launches++; throw new Error('No real browser may be launched by an offline test'); },
     locateExecutable: () => 'fixture-browser',
   });
-  return { directory, config, page, metrics, session, cleanup: async () => { await session.close(); await rm(directory, { recursive: true, force: true }); } };
+  return { directory, profile, config, page, pages, metrics, session, cleanup: async () => { await session.close(); await rm(directory, { recursive: true, force: true }); } };
 }
+
+test('closing the selected tab reuses its browser connection and releases all old listeners', async () => {
+  for (const attachment of [undefined, 'profile', 'cdp'] as const) {
+    const f = await fixture({}, attachment);
+    try {
+      assert.equal((await f.session.openSession()).state, 'ready');
+      assert.equal(f.page.listenerCount('response'), 1);
+      f.page.closed = true;
+      assert.equal((await f.session.openSession()).state, 'ready');
+      assert.equal(f.pages.length, 2);
+      assert.equal(f.metrics.connections, 1, 'replacing a tab must not create another CDP client');
+      assert.equal(f.page.listenerCount('response'), 0);
+      assert.equal(f.page.listenerCount('download'), 0);
+      assert.equal(f.page.routeHandler, undefined);
+      assert.equal(f.pages[1]!.listenerCount('response'), 1);
+      await f.session.close();
+      assert.equal(f.metrics.disconnects, 1);
+      assert.equal(f.metrics.closes, 0, 'tab replacement and disconnect must retain the running browser');
+      assert.equal(f.pages[1]!.listenerCount('response'), 0);
+      await assert.rejects(stat(path.join(f.directory, 'session.lock')), { code: 'ENOENT' });
+    } finally { await f.cleanup(); }
+  }
+});
 
 test('browser configuration validates explicit modes and keeps engine profiles separate', () => {
   const config = loadConfig({});
@@ -66,6 +101,7 @@ test('browser configuration validates explicit modes and keeps engine profiles s
   assert.equal(config.browserEngine, 'chromium');
   assert.equal(config.headless, true);
   assert.equal(config.keepBrowserAlive, true);
+  assert.equal(config.browserFetch, true);
   assert.equal(path.isAbsolute(config.dataDir), true);
   assert.equal(loadConfig({ UNDERC0DE_BROWSER_ENGINE: 'camoufox' }).keepBrowserAlive, false);
   for (const env of [
@@ -73,7 +109,53 @@ test('browser configuration validates explicit modes and keeps engine profiles s
     { UNDERC0DE_BROWSER_ENGINE: 'stealth' }, { UNDERC0DE_BROWSER_ENGINE: 'camoufox', UNDERC0DE_KEEP_BROWSER_ALIVE: 'true' },
     { UNDERC0DE_DATA_DIR: 'relative-profile' }, { UNDERC0DE_CHROME_PATH: 'chrome' }, { UNDERC0DE_DATA_DIR: path.parse(config.dataDir).root },
     { UNDERC0DE_CHALLENGE_WAIT_MS: '999999' }, { UNDERC0DE_CAMOUFOX_EXECUTABLE: 'relative-executable' },
+    { UNDERC0DE_ATTACH_PROFILE_DIR: 'relative-profile' }, { UNDERC0DE_BROWSER_FETCH: 'yes' },
+    { UNDERC0DE_BROWSER_ENGINE: 'camoufox', UNDERC0DE_ATTACH_PROFILE_DIR: config.dataDir },
+    { UNDERC0DE_ATTACH_PROFILE_DIR: config.dataDir, UNDERC0DE_DATA_DIR: config.dataDir },
+    { UNDERC0DE_ATTACH_PROFILE_DIR: config.dataDir, UNDERC0DE_DATA_DIR: path.join(config.dataDir, 'nested-lock-directory') },
+    { UNDERC0DE_CDP_ENDPOINT: 'http://example.com:9222' },
+    { UNDERC0DE_CDP_ENDPOINT: 'http://127.0.0.1:9222', UNDERC0DE_ATTACH_PROFILE_DIR: config.dataDir },
+    { UNDERC0DE_BROWSER_ENGINE: 'camoufox', UNDERC0DE_CDP_ENDPOINT: 'http://127.0.0.1:9222' },
   ]) assert.throws(() => loadConfig(env), { code: 'INVALID_CONFIG' });
+});
+
+test('explicit CDP configuration permits only bounded localhost browser endpoints', () => {
+  assert.deepEqual(validateCdpEndpoint('http://127.0.0.1:9222/'), { transport: 'http', port: 9222 });
+  assert.deepEqual(validateCdpEndpoint('ws://127.0.0.1:9222/devtools/browser/abc-123'), { transport: 'ws', port: 9222 });
+  for (const input of ['http://localhost:9222', 'http://127.0.0.1:0', 'http://127.0.0.1:65536', 'http://127.0.0.1:9222/json/version', 'http://user:pass@127.0.0.1:9222', 'http://127.0.0.1:9222?x=1', 'http://127.0.0.1:9222#fragment', 'wss://127.0.0.1:9222/devtools/browser/a', 'ws://127.0.0.1:9222/devtools/page/a', 'ws://evil.test:9222/devtools/browser/a']) assert.throws(() => validateCdpEndpoint(input), { code: 'INVALID_CONFIG' });
+});
+
+test('HTTP CDP discovery validates its advertised websocket before any browser connection', async () => {
+  let calls = 0;
+  const fetcher: typeof fetch = (async (input, init) => {
+    calls++;
+    assert.equal(input, 'http://127.0.0.1:9222/json/version');
+    assert.equal(init?.redirect, 'error');
+    assert.equal(init?.credentials, 'omit');
+    assert.equal(new Headers(init?.headers).has('cookie'), false);
+    return new Response(JSON.stringify({ webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/browser/safe-123' }), { headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  assert.equal(await resolveCdpEndpoint('http://127.0.0.1:9222/', 1000, fetcher), 'ws://127.0.0.1:9222/devtools/browser/safe-123');
+  assert.equal(await resolveCdpEndpoint('ws://127.0.0.1:9222/devtools/browser/direct', 1000, fetcher), 'ws://127.0.0.1:9222/devtools/browser/direct');
+  assert.equal(calls, 1);
+  for (const advertised of ['ws://evil.test:9222/devtools/browser/a', 'ws://localhost:9222/devtools/browser/a', 'ws://127.0.0.1:9333/devtools/browser/a', 'http://127.0.0.1:9222', 'ws://127.0.0.1:9222/devtools/page/a']) {
+    const foreign: typeof fetch = (async () => new Response(JSON.stringify({ webSocketDebuggerUrl: advertised }), { headers: { 'content-type': 'application/json' } })) as typeof fetch;
+    await assert.rejects(resolveCdpEndpoint('http://127.0.0.1:9222', 1000, foreign), { code: 'BROWSER_NOT_ATTACHABLE' });
+  }
+});
+
+test('CDP discovery has bounded response bytes, strict redirects and a real timeout', async () => {
+  let cancelled = 0;
+  const stream = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new Uint8Array(65537)); }, cancel() { cancelled++; } });
+  const oversized: typeof fetch = (async () => new Response(stream, { headers: { 'content-type': 'application/json' } })) as typeof fetch;
+  await assert.rejects(resolveCdpEndpoint('http://127.0.0.1:9222', 1000, oversized), { code: 'BROWSER_NOT_ATTACHABLE' });
+  assert.equal(cancelled, 1);
+  const redirect: typeof fetch = (async () => new Response('', { status: 302, headers: { location: 'http://evil.test/', 'content-type': 'application/json' } })) as typeof fetch;
+  await assert.rejects(resolveCdpEndpoint('http://127.0.0.1:9222', 1000, redirect), { code: 'BROWSER_NOT_ATTACHABLE' });
+  let signal: AbortSignal | undefined;
+  const stuck: typeof fetch = (async (_input, init) => { signal = init?.signal ?? undefined; return new Promise<Response>(() => {}); }) as typeof fetch;
+  await assert.rejects(resolveCdpEndpoint('http://127.0.0.1:9222', 15, stuck), { code: 'BROWSER_NOT_ATTACHABLE' });
+  assert.equal(signal?.aborted, true);
 });
 
 test('debugging endpoint parser is confined to a bounded loopback websocket', () => {
@@ -245,5 +327,112 @@ test('explicit close shuts only its dedicated browser and retains its profile', 
     assert.equal((await f.session.status()).state, 'not_started');
     assert.equal((await stat(path.join(f.directory, 'chrome-profile'))).isDirectory(), true);
     await assert.rejects(stat(path.join(f.directory, 'session.lock')), { code: 'ENOENT' });
+  } finally { await f.cleanup(); }
+});
+
+for (const attachment of ['profile', 'cdp'] as const) {
+  test(`explicit ${attachment} attachment never launches or closes the personal browser, even when keep-alive is false`, async () => {
+    const f = await fixture({ keepBrowserAlive: false }, attachment);
+    try {
+      const originalPortFile = attachment === 'profile' ? await readFile(path.join(f.profile, 'DevToolsActivePort'), 'utf8') : null;
+      const status = await f.session.openSession();
+      assert.equal(status.browserOwnership, 'attached');
+      assert.equal(status.keepBrowserAlive, true, 'effective attached ownership overrides process cleanup preferences');
+      assert.equal(f.metrics.launches, 0);
+      assert.deepEqual(await f.session.closeSession(), { closed: false, detached: true, profileRetained: true });
+      assert.equal(f.metrics.closes, 0);
+      assert.equal(f.metrics.disconnects, 1);
+      await f.session.openSession();
+      await f.session.close();
+      assert.equal(f.metrics.closes, 0);
+      assert.equal(f.metrics.launches, 0);
+      if (attachment === 'profile') assert.equal(await readFile(path.join(f.profile, 'DevToolsActivePort'), 'utf8'), originalPortFile);
+      else await assert.rejects(stat(path.join(f.directory, 'chrome-profile')), { code: 'ENOENT' });
+      await assert.rejects(stat(path.join(f.directory, 'session.lock')), { code: 'ENOENT' });
+    } finally { await f.cleanup(); }
+  });
+}
+
+test('an unattainable explicit profile fails without starting a replacement or modifying that profile', async () => {
+  const f = await fixture({ keepBrowserAlive: false }, 'profile');
+  try {
+    await unlink(path.join(f.profile, 'DevToolsActivePort'));
+    await assert.rejects(f.session.openSession(), { code: 'BROWSER_NOT_ATTACHABLE' });
+    assert.equal(f.metrics.launches, 0);
+    assert.equal(f.metrics.connections, 0);
+    assert.equal(f.metrics.closes, 0);
+    assert.equal((await stat(f.profile)).isDirectory(), true);
+    await assert.rejects(stat(path.join(f.profile, 'DevToolsActivePort')), { code: 'ENOENT' });
+    await assert.rejects(stat(path.join(f.directory, 'session.lock')), { code: 'ENOENT' });
+  } finally { await f.cleanup(); }
+});
+
+test('same-origin browser fetch returns separate evidence without navigating or replacing current DOM status', async () => {
+  const f = await fixture();
+  const target = HOME + 'index.php?topic=5.0';
+  try {
+    await f.session.openSession();
+    f.page.report(200);
+    f.page.fetchResult = { ok: true, url: target, status: 206, html: '<title>Fetched topic</title>', encoding: 'utf-8', fetchedAt: new Date().toISOString(), cloudflareChallenge: false };
+    const result = await f.session.read('/foro/index.php?topic=5.0', { fresh: true });
+    assert.equal(result.transport, 'browser_fetch');
+    assert.equal(result.httpStatus, 206);
+    assert.equal(result.httpStatusSource, 'browser_fetch_response');
+    assert.equal(f.page.currentUrl, HOME);
+    assert.equal(f.page.html, readableHtml);
+    assert.equal(f.page.navigations, 0);
+    assert.equal(f.page.browserFetches, 1);
+    const status = await f.session.status();
+    assert.equal(status.httpStatus, 200);
+    assert.equal(status.httpStatusSource, 'navigation_response');
+    assert.equal(status.state, 'ready');
+  } finally { await f.cleanup(); }
+});
+
+test('a fetched challenge falls back to normal navigation rather than marking unrelated DOM challenged', async () => {
+  const f = await fixture();
+  const target = HOME + 'index.php?topic=6.0';
+  try {
+    await f.session.openSession();
+    f.page.report(200);
+    f.page.fetchResult = { ok: true, url: target, status: 403, html: challengeHtml, encoding: 'utf-8', fetchedAt: new Date().toISOString(), cloudflareChallenge: true };
+    const result = await f.session.read('/foro/index.php?topic=6.0', { fresh: true });
+    assert.equal(result.transport, 'browser_navigation');
+    assert.equal(f.page.navigations, 1);
+    assert.equal(f.page.browserFetches, 1);
+    assert.equal((await f.session.status()).state, 'ready');
+  } finally { await f.cleanup(); }
+});
+
+test('fetch rate limits share cooldown while retaining original DOM response evidence', async () => {
+  const f = await fixture();
+  const target = HOME + 'index.php?topic=7.0';
+  try {
+    await f.session.openSession();
+    f.page.report(200);
+    f.page.fetchResult = { ok: true, url: target, status: 429, html: '<title>Rate limit</title>', encoding: 'utf-8', fetchedAt: new Date().toISOString(), cloudflareChallenge: false, retryAfter: '120' };
+    await assert.rejects(f.session.read('/foro/index.php?topic=7.0', { fresh: true }), { code: 'RATE_LIMITED' });
+    const status = await f.session.status();
+    assert.equal(status.httpStatus, 200);
+    assert.ok(status.retryAfterMs > 100_000);
+    assert.equal(status.state, 'ready');
+    await assert.rejects(f.session.read('/foro/index.php?topic=8.0', { fresh: true }), { code: 'RATE_LIMITED' });
+    assert.equal(f.page.browserFetches, 1);
+    assert.equal(f.page.navigations, 0);
+  } finally { await f.cleanup(); }
+});
+
+test('fetch size and timeout errors do not duplicate the request through a navigation fallback', async () => {
+  const f = await fixture();
+  try {
+    await f.session.openSession();
+    for (const [reason, code] of [['too_large', 'RESPONSE_TOO_LARGE'], ['timeout', 'TIMEOUT'], ['invalid_encoding', 'INVALID_ENCODING']] as const) {
+      f.page.fetchResult = { ok: false, reason };
+      await assert.rejects(f.session.read('/foro/index.php?topic=9.0', { fresh: true }), { code });
+    }
+    assert.equal(f.page.navigations, 0);
+    f.config.browserFetch = false;
+    assert.equal((await f.session.read('/foro/index.php?topic=9.0', { fresh: true })).transport, 'browser_navigation');
+    assert.equal(f.page.navigations, 1);
   } finally { await f.cleanup(); }
 });

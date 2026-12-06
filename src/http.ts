@@ -9,6 +9,8 @@ export type HttpResult = {
   cacheHit: boolean;
   encoding: string;
   transport?: 'http' | 'browser_navigation' | 'existing_document' | 'browser_fetch';
+  httpStatus?: number | null;
+  httpStatusSource?: 'http_response' | 'navigation_response' | 'performance_navigation' | 'browser_fetch_response' | 'unknown';
 };
 type Cached = { result: HttpResult; expiresAt: number; bytes: number };
 export const FORUM_ORIGIN = 'https://underc0de.org';
@@ -58,6 +60,7 @@ export function publicReadUrl(path: string, redirect = false): URL {
   if (url.pathname !== '/foro/index.php') throw new ForumError('INVALID_URL', 'Unsupported public forum read route.');
   if (entries.length === 0) return url;
   const action = params.get('action');
+  if (action === 'search' && entries.length === 1) return url;
   if (!action && entries.length === 1) {
     const [key, value] = entries[0]!;
     if ((key === 'board' || key === 'topic') && ID_OFFSET.test(value)) return url;
@@ -78,7 +81,7 @@ export function publicReadUrl(path: string, redirect = false): URL {
       if (['dummy', 'show_complete', 'subject_only', 'advanced'].includes(key)) return /^(?:0|1)$/.test(value);
       if (key === 'searchtype') return /^(?:1|2)$/.test(value);
       if (['minage', 'maxage', 'start'].includes(key)) return /^\d{1,9}$/.test(value);
-      if (key === 'sort') return /^(?:relevance|numReplies|ID_MSG)\|(?:asc|desc)$/.test(value);
+      if (key === 'sort') return /^(?:relevance|num_replies|id_msg)\|(?:asc|desc)$/.test(value);
       if (key === 'search') return value.length >= 1 && value.length <= 1000;
       if (key === 'userspec') return value.length <= 100;
       if (key === 'params') return /^[a-zA-Z0-9+/=_,-]{1,4096}$/.test(value);
@@ -295,7 +298,7 @@ export class ForumHttpClient {
         catch { throw new ForumError('INVALID_ENCODING', 'The public forum returned malformed encoded content.'); }
         if (!html.trim()) throw new ForumError('UNEXPECTED_CONTENT', 'The public forum returned an empty page.');
         inspectDocument(html);
-        return { html, sourceUrl: url.href, encoding };
+        return { html, sourceUrl: url.href, encoding, httpStatus: response.status, httpStatusSource: 'http_response' as const };
       }
     })();
     try { return await Promise.race([operation, timeout]); }
