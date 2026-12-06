@@ -1,0 +1,65 @@
+# Validation record
+
+Observation date: **2026-12-06**. These are independent project observations, not statements issued by Underc0de.
+
+## Local acceptance
+
+**136 offline tests passed**, with no failures or skipped tests, on Windows with Node.js 24.18.1. The suite exercises fixed-origin URL validation, response budgets/timeouts/redirects/cooldowns, memory bounds, browser ownership and cleanup, optional runtime isolation, parser semantics on **synthetic** fixtures, content windows and real child-process stdio MCP clients. Protocol checks discover all 14 tools, the resource and prompt without network access or browser startup.
+
+Regression checks cover closing the selected forum tab without leaking a CDP connection, preserving an attached browser, reusing a Camoufox context, and completing asynchronous transport cleanup when stdin closes. TypeScript checking and source compilation passed. A clean `npm ci` succeeded; the production dependency audit reported **zero vulnerabilities**.
+
+```sh
+npm ci
+npm run check
+npm test
+npm run build
+node dist/cli.js doctor
+npm audit --omit=dev --audit-level=high
+```
+
+The GitHub CI workflow runs the offline checks on Node.js 22 and 24 on Linux and Windows, with a separate production dependency audit. Those jobs do not connect to the operator's browser or read the forum. Local Windows results alone do not establish the result of a remote CI run.
+
+## Live stdio acceptance
+
+The actual child-process MCP acceptance run completed with **documented native guest-search restrictions**, using an explicitly attached Thorium session on loopback CDP and ordinary same-origin browser fetch. The operator manually completed the renewed Cloudflare verification before this run. The machine-readable [live report](live-validation.json) retains check outcomes, counts, timestamps, actual response statuses and transport evidence without post bodies or session data.
+
+| Observed check | Result and scope |
+| --- | --- |
+| MCP initialization | All 14 tools discovered; research resource, prompt and offline planner worked. |
+| Public directory | 75 board entries discovered from real forum content. This is a dated navigation sample. |
+| Board listing and continuation | 40 topics on the selected page and 40 on its native next page at offset 40. Page size is not assumed globally. |
+| Topic and exact post | Two messages parsed; an exact message permalink resolved to the requested ID. |
+| Long-content recovery | A second 100-character window started at returned content offset 100. |
+| Batch and references | Bounded comparison retained source evidence; 10 inert references were returned without fetching external URLs or executing code. |
+| Board-title search | XSS query matched two titles among 40 distinct topics on one board page. `exhaustive=false`, `titleOnly=true`, `nativeFullTextSearch=false`. |
+| Native search | `SEARCH_VERIFICATION_REQUIRED` returned before query submission. This is a restriction, never a search result. Native continuation was explicitly skipped. |
+| RSS | Three recent entries read with HTTP 200 and UTF-8. This is a recent window, not an archive. |
+| Stdio and cleanup | No diagnostics polluted stdout; normal disconnect released the owned session lock. The attached browser remained running. |
+
+Run live acceptance deliberately with the same configured browser access path:
+
+```sh
+npm run test:live
+```
+
+Set `UNDERC0DE_LIVE_REPORT` to an explicit output file to save a metadata-only report. The script discovers current boards/topics instead of using fixed sample IDs and records blocked, restricted, skipped and not-run steps separately. Required access or parser failures exit nonzero. Native guest verification is an accepted, explicit restriction only because the bounded live title-search check also runs; it is not native-search success.
+
+## Search form and evidence limits
+
+The actual advanced native search form was independently read with HTTP 200 on 2026-12-06 at 11:11 UTC. Its query input declared `maxlength=100`; sort options included `id_msg|desc`, `id_msg|asc` and `num_replies|desc`. The MCP schema and URL builder now match those values. Official SMF source corroborates their names. Native query execution, result sorting and native search pagination remain **unverified** beyond the guest verification requirement.
+
+AI labels were separately observed in real source markup: `.inner > .u0ia-tag` and `.u0ia-chip[title="Generado por IA"]`. Parser regression fixtures are synthetic reproductions of those structures; the live smoke sample does not guarantee an AI-labeled result on every run. Missing labels remain `unknown`.
+
+`fresh=true` bypasses this MCP's cache and requests revalidation. It does not disable an upstream feed cache or guarantee instantaneous publication visibility. Displayed timestamps preserve an unknown timezone; no server timezone or universal page-size default has been established.
+
+## Access history and renewal
+
+Native Node fetch and Python urllib returned HTTP 403 with `cf-mitigated: challenge` for the tested forum routes. Initial fresh managed Chrome and Camoufox attempts also returned verification. A previously readable Thorium session subsequently required another manual verification during continuation. After the operator completed it, the attached session passed the content-level checks above.
+
+No challenge document is used as a successful board, post, search or RSS result. Live access depends on the selected browser/profile, current controls and actual permissions. The successful session does not guarantee admission for a new profile or every network. Historical failed HTTP/API probes remain failed probes; they are not substituted for the successful forum reads. See [access research](access-research.md) and [feature research](feature-research.md).
+
+## Packaging and publication
+
+The public source repository includes TypeScript, the lockfile, synthetic tests, English/Polish setup, configuration examples, research sources and the metadata-only live report. `npm ci` builds the distribution through the prepare script. Local configuration, credentials, browser profiles, temporary page captures and node_modules are excluded from Git and package contents. The npm package file allowlist includes only the built distribution, documentation, license, changelog and portable examples.
+
+Public GitHub source is the installation route. No npm registry publication, hosted proxy or automatic global MCP configuration change is implied.
