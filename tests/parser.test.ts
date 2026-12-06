@@ -1,0 +1,110 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { forumDate, parseBody, parseBoard, parseBoards, parseFeed, parseSearch, parseTopic } from '../src/parser.js';
+
+// Synthetic SMF-style template fixtures. Live compatibility must be checked separately.
+const home = 'https://underc0de.org/foro/', topic = home + 'web-security/synthetic-topic/';
+const profile = home + 'index.php?action=profile;u=1';
+function shell(content: string, title = 'Synthetic forum topic'): string { return '<!doctype html><html><head><title>' + title + '</title><link rel="canonical" href="' + topic + '"></head><body>' + content + '</body></html>'; }
+function message(messageId = 1001, ordinal = 0, body = 'Synthetic message body', topicId = 101): string {
+  return `<div class="post_wrapper"><div class="poster"><h4><a href="${profile}">Researcher</a></h4><div>signature outside body</div></div><div class="postarea"><div class="keyinfo"><h5 id="subject_${messageId}"><a href="${home}index.php?topic=${topicId}.msg${messageId}#msg${messageId}">Synthetic subject</a></h5><div class="smalltext">« ${ordinal ? 'Respuesta #' + ordinal + ' en:' : 'en:'} Diciembre 01, 2020, 12:30:00 AM »</div></div><div class="post"><div class="inner" id="msg_${messageId}">${body}</div></div><div class="modified">Última modificación: Diciembre 02, 2020</div></div></div>`;
+}
+function navigation(kind: 'topic' | 'board' | 'search', current: number, pages: number[], step = 20): string {
+  return '<div class="pagesection"><div class="pagelinks"><strong>' + current + '</strong> ' + pages.map(page => '<a class="navPages" href="' + (kind === 'topic' ? topic + (page > 1 ? (page - 1) * step + '/' : '') : kind === 'board' ? home + 'web-security/' + (page > 1 ? (page - 1) * step + '/' : '') : home + 'index.php?action=search2;search=xss;start=' + (page - 1) * step) + '">' + page + '</a>').join(' ') + '</div></div>';
+}
+function boardRow(): string {
+  return `<tr class="sticky"><td class="subject"><a href="${topic}">Synthetic XSS topic</a><div class="smalltext">Iniciado por <a href="${profile}">Researcher</a></div></td><td class="stats">8 Respuestas<br>57.477 Vistas</td><td class="lastpost"><time>13 Diciembre 2025, 22:23</time><a href="${profile}">Researcher</a><a href="${topic}msg1002/">Último mensaje</a></td></tr>`;
+}
+function searchCard(snippet = 'Synthetic XSS excerpt', includeSnippet = true): string {
+  return `<div class="windowbg core_posts"><div class="topic_details"><h5><a href="${topic}msg1001/">Synthetic result</a></h5><span>por <a href="${profile}">Researcher</a> en <a href="${home}web-security/">Web security</a> Diciembre 01, 2020</span></div>${includeSnippet ? '<div class="list_posts">' + snippet + '</div>' : ''}</div>`;
+}
+test('Spanish/English dates preserve raw timestamps and never invent a timezone', () => {
+  assert.equal(forumDate('« Respuesta #40 en: 18 Octubre 2009, 23:13 pm »').localDateTime, '2009-10-18T23:13:00');
+  assert.equal(forumDate('Diciembre 01, 2020, 12:30:00 AM').localDateTime, '2020-12-01T00:30:00');
+  assert.equal(forumDate('December 01, 2020, 01:30:00 PM').localDateTime, '2020-12-01T13:30:00');
+  assert.equal(forumDate('Hoy a las 10:00').localDateTime, null);
+  assert.equal(forumDate('31 Febrero 2020, 10:00').localDateTime, null);
+  assert.equal(forumDate('18 Octubre 2009, 99:00').localDateTime, null);
+  assert.equal(forumDate('18 Octubre 2009, 23:13').timeZone, null);
+});
+test('messages preserve exact native IDs and keep signatures outside the body', () => {
+  const html = shell('<div class="navigate_section"><a href="' + home + 'index.php?board=7.0">Web security</a></div><div id="forumposts">' + message() + message(1002, 1) + '</div>');
+  const result = parseTopic(html, topic, null);
+  assert.equal(result.id, 101); assert.deepEqual(result.messages.map(item => item.id), [1001, 1002]);
+  assert.deepEqual(result.messages.map(item => item.ordinal), [0, 1]);
+  assert.equal(result.messages[0]?.author.name, 'Researcher'); assert.equal(result.messages[0]?.body.text, 'Synthetic message body');
+  assert.doesNotMatch(result.messages[0]!.body.text, /signature/); assert.match(result.messages[0]!.modifiedRaw!, /Última modificación/);
+  assert.equal(result.board.id, 7); assert.equal(result.coverage.originalMessageIncluded, true);
+  assert.equal(result.coverage.completeTopic, false); assert.equal(result.coverage.replyParentsKnown, false);
+});
+test('later page position derives from native links and original reply ordinals', () => {
+  const result = parseTopic(shell(navigation('topic', 3, [1,2,4]) + message(1041,40) + message(1042,41)), topic + 'msg1041/', 101);
+  assert.equal(result.pagination.offset, 40); assert.equal(result.pagination.nextOffset, 60);
+  assert.equal(result.pagination.pageSizeSource, 'native_links'); assert.equal(result.coverage.originalMessageIncluded, false);
+});
+test('slug-only topic identities stay null until native metadata establishes an ID', () => {
+  const html = shell(message().replaceAll(home + 'index.php?topic=101.msg1001#msg1001', topic + 'msg1001/'));
+  const result = parseTopic(html, topic, null);
+  assert.equal(result.id, null); assert.equal(result.messages[0]?.id, 1001); assert.equal(result.coverage.nativeTopicIdVerified, false);
+  assert.equal(result.messages[0]?.provenance.aiStatus, 'unknown'); assert.equal(result.messages[0]?.provenance.translationStatus, 'unknown');
+});
+test('wrong topic metadata, missing bodies and error/challenge shells fail closed', () => {
+  assert.throws(() => parseTopic(shell(message()), topic, 999), {code:'PARSE_ERROR'});
+  assert.throws(() => parseTopic(shell('<div>Loading…</div>'), topic, null), {code:'PARSE_ERROR'});
+  assert.throws(() => parseTopic(shell('<div class="error">El tema no existe</div>', 'Un error ha ocurrido'), topic, null), {code:'NOT_FOUND'});
+  assert.throws(() => parseTopic(shell('<script src="/cdn-cgi/challenge-platform/"></script>', 'Just a moment…'), topic, null), {code:'CHALLENGE_REQUIRED'});
+});
+test('body extraction preserves code indentation and quote provenance while removing active markup', () => {
+  const body = parseBody('<p>Own response</p><script>danger()</script><iframe src="https://evil.test"></iframe><div class="quoteheader">Cita de: Earlier author</div><blockquote class="bbc_quote">Earlier claim<pre class="language-python">if ready:\n    run()</pre></blockquote><pre class="javascript geshi">const x = &quot;inert&quot;;<br>return x;</pre><p>Conclusion</p><a href="javascript:alert(1)">bad scheme</a><a href="https://owasp.org/">Reference</a><a href="https://owasp.org/">Duplicate</a><img src="https://example.test/image.png" alt="Screenshot">', topic);
+  assert.match(body.text,/Own response/); assert.match(body.text,/\[quote 1\]/); assert.doesNotMatch(body.text,/danger\(\)|Earlier claim|const x/);
+  assert.equal(body.quotes[0]?.attribution,'Cita de: Earlier author');
+  assert.equal(body.codeBlocks[0]?.text,'if ready:\n    run()'); assert.deepEqual(body.codeBlocks.map(block=>block.quoted),[true,false]);
+  assert.deepEqual(body.links.map(link=>link.url),['https://owasp.org/']);
+  assert.deepEqual(body.media,[{url:'https://example.test/image.png',alt:'Screenshot'}]);
+});
+test('hidden-link placeholder text is reported without reconstructing destinations', () => {
+  const body = parseBody('<p>You are not allowed to view links. Register or Login</p>', topic);
+  assert.deepEqual(body.hiddenLinks,{detected:true,placeholders:1,destinationsReconstructed:false}); assert.deepEqual(body.links,[]);
+});
+test('bounded body extraction declares truncation instead of silently claiming completeness', () => {
+  const body=parseBody(Array.from({length:205},(_,index)=>'<a href="https://example.test/'+index+'">ref</a>').join(''),topic);
+  assert.equal(body.links.length,200); assert.equal(body.extractionTruncated,true);
+});
+test('board listing retains slug-only topics and ignores links outside native rows', () => {
+  const result=parseBoard(shell('<a href="'+topic+'">unrelated banner</a>'+navigation('board',1,[2,3])+'<div id="messageindex"><table class="topic_table"><tbody>'+boardRow()+boardRow()+'</tbody></table></div>'),'https://underc0de.org/foro/web-security/');
+  assert.equal(result.topics.length,1); assert.equal(result.topics[0]?.id,null); assert.equal(result.topics[0]?.replies,8); assert.equal(result.topics[0]?.views,57477);
+  assert.equal(result.topics[0]?.pinned,true); assert.equal(result.topics[0]?.lastPost.date.localDateTime,'2025-12-13T22:23:00');
+  assert.equal(result.pagination.nextOffset,20); assert.match(result.countSemantics,/not the original publication date/);
+});
+test('board parser requires real rows or an explicit native empty marker', () => {
+  assert.throws(()=>parseBoard(shell(''),home+'web-security/'),{code:'PARSE_ERROR'});
+  assert.equal(parseBoard(shell('<div id="messageindex">No hay temas</div>'),home+'web-security/').topics.length,0);
+});
+test('board jump-list discovery preserves hierarchy without unrelated banner links', () => {
+  const result=parseBoards(shell('<a href="'+home+'irrelevant/">banner</a><select name="jumpto"><option value="#2">Seguridad</option><option value="?board=7.0"> =&gt; Hacking</option><option value="?board=8.0"> ===&gt; Web</option><option value="'+home+'web-security/"> =====&gt; Slug board</option><option value="?action=logout">Logout</option></select>'));
+  assert.deepEqual(result.map(item=>[item.id,item.name,item.depth]),[[7,'Hacking',0],[8,'Web',1],[null,'Slug board',2]]);
+  assert.ok(result.every(item=>item.category==='Seguridad')); assert.throws(()=>parseBoards(shell('no board template')),{code:'PARSE_ERROR'});
+});
+test('search retains slug-only results and does not invent unknown author/date semantics', () => {
+  const result=parseSearch(shell('<div id="search_results">'+navigation('search',1,[2])+searchCard()+'</div>'),home+'index.php?action=search2;search=xss');
+  assert.equal(result.results.length,1); assert.equal(result.results[0]?.topicId,null); assert.equal(result.results[0]?.messageId,1001);
+  assert.equal(result.results[0]?.topicUrl,topic); assert.equal(result.results[0]?.messageUrl,topic+'msg1001/');
+  assert.equal(result.results[0]?.author.name,'Researcher'); assert.equal(result.results[0]?.topicAuthor.name,null);
+  assert.equal(result.results[0]?.topicPublished.localDateTime,null); assert.equal(result.results[0]?.messagePublished,null);
+  assert.equal(result.pagination.nextOffset,20); assert.equal(result.coverage.exhaustive,false);
+});
+test('snippetless results and quoted no-results text remain successful matches', () => {
+  assert.equal(parseSearch(shell('<div id="search_results">'+searchCard('',false)+'</div>'),home).results[0]?.snippetAvailable,false);
+  assert.equal(parseSearch(shell('<div id="search_results">'+searchCard('No se encontraron resultados')+'</div>'),home).noResults,false);
+});
+test('search distinguishes explicit no matches from access, throttling and markup failures', () => {
+  const empty=parseSearch(shell('<div id="search_results">No se encontraron resultados</div>'),home); assert.equal(empty.noResults,true); assert.deepEqual(empty.results,[]);
+  assert.throws(()=>parseSearch(shell('<div>Debes esperar antes de realizar otra búsqueda</div>'),home),{code:'SEARCH_UNAVAILABLE'});
+  assert.throws(()=>parseSearch(shell('<div>login form</div>','Ingresar'),home),{code:'UPSTREAM_PAGE_ERROR'});
+});
+test('RSS retains slug/exact-message references without assuming native topic ID', () => {
+  const xml='<?xml version="1.0"?><rss version="2.0"><channel><title>Feed</title><item><title>Synthetic item</title><link>'+topic+'msg1001/</link><pubDate>Mon, 20 Oct 2025 10:00:00 +0200</pubDate><description><![CDATA[<p>Feed body</p><a href="https://owasp.org/">Reference</a>]]></description></item></channel></rss>';
+  const result=parseFeed(xml); assert.equal(result.items.length,1); assert.equal(result.items[0]?.topicId,null); assert.equal(result.items[0]?.messageId,1001);
+  assert.equal(result.items[0]?.publishedAt,'2025-10-20T08:00:00.000Z'); assert.equal(result.coverage.recentWindowOnly,true);
+  assert.throws(()=>parseFeed(shell('HTML shell')),{code:'PARSE_ERROR'});
+});
