@@ -1,0 +1,67 @@
+{
+  "name": "underc0de-mcp",
+  "version": "0.1.0",
+  "description": "Live, read-only Model Context Protocol tools for researching the public Underc0de forum.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "underc0de-mcp": "dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "README.pl.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "docs",
+    "mcp.example.json",
+    ".env.example"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check": "tsc --noEmit -p tsconfig.json",
+    "test": "tsx --test tests/*.test.ts",
+    "test:live": "npm run build && tsx scripts/live-smoke.ts",
+    "start": "node dist/cli.js serve",
+    "prepare": "npm run build"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "cheerio": "1.2.0",
+    "playwright-core": "1.65.2",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0",
+    "domhandler": "^5.0.3",
+    "tsx": "4.23.15",
+    "typescript": "^5.9.3"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ximeeek/underc0de-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Ximeeek/underc0de-mcp/issues"
+  },
+  "homepage": "https://github.com/Ximeeek/underc0de-mcp#readme",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "underc0de",
+    "forum",
+    "web-security",
+    "bug-bounty",
+    "research",
+    "typescript"
+  ]
+}
