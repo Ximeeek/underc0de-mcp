@@ -7,12 +7,13 @@ import { createServer, VERSION } from './server.js';
 
 async function main() {
   const command = process.argv[2] ?? 'serve';
-  if (['--help', '-h', 'help'].includes(command)) { console.log('underc0de-mcp ' + VERSION + '\n\nCommands:\n  serve          Start the stdio MCP server (default)\n  doctor         Validate local configuration without network\n  check          Verify actual public forum directory access\n  auth           Open the dedicated visible verification session\n  close-session  Close a managed browser or detach from an attached one\n  --version      Print the version\n\nNode.js >=22. See README.md for browser prerequisites.'); return; }
+  if (['--help', '-h', 'help'].includes(command)) { console.log('underc0de-mcp ' + VERSION + '\n\nCommands:\n  serve          Start the stdio MCP server (default)\n  doctor         Validate local configuration without network\n  check-api      Verify actual official API topic data, without a browser\n  check          Verify the optional native HTML forum directory\n  auth           Open the dedicated visible verification session\n  close-session  Close a managed browser or detach from an attached one\n  --version      Print the version\n\nNode.js >=22. API tools do not require a browser. See README.md for optional HTML prerequisites.'); return; }
   if (['--version', '-v'].includes(command)) { console.log(VERSION); return; }
-  if (!['serve', 'doctor', 'check', 'auth', 'close-session'].includes(command)) throw new ForumError('INVALID_ARGUMENT', 'Unknown command. Use --help.');
+  if (!['serve', 'doctor', 'check', 'check-api', 'auth', 'close-session'].includes(command)) throw new ForumError('INVALID_ARGUMENT', 'Unknown command. Use --help.');
   const config = loadConfig(command === 'auth' ? { ...process.env, UNDERC0DE_TRANSPORT: 'browser', UNDERC0DE_HEADLESS: 'false', UNDERC0DE_KEEP_BROWSER_ALIVE: process.env.UNDERC0DE_BROWSER_ENGINE === 'camoufox' ? 'false' : 'true' } : process.env);
   if (command === 'doctor') { console.log(JSON.stringify({ ok: true, version: VERSION, node: process.version, config: { ...config, ...(config.attachProfileDir ? { attachProfileDir: '[configured personal profile]' } : {}), ...(config.cdpEndpoint ? { cdpEndpoint: '[configured loopback endpoint]' } : {}) }, dotenvAutoload: false, persistentContentStorage: false, browserProfileContainsPrivateSessionData: true }, null, 2)); return; }
-  const { server, forum, transport } = createServer(config);
+  const { server, forum, transport, api } = createServer(config);
+  if (command === 'check-api') { try { console.log(JSON.stringify({ ok: true, data: await api.status(true) }, null, 2)); } finally { await server.close(); } return; }
   if (command === 'close-session') { try { console.log(JSON.stringify({ ok: true, data: await transport.closeSession() }, null, 2)); } finally { await server.close(); } return; }
   if (command === 'check') { try { console.log(JSON.stringify({ ok: true, data: await forum.status(true) }, null, 2)); } finally { await server.close(); } return; }
   if (command === 'auth') {

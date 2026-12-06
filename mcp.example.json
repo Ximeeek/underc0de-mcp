@@ -7,8 +7,6 @@
         "serve"
       ],
       "env": {
-        "UNDERC0DE_TRANSPORT": "auto",
-        "UNDERC0DE_HEADLESS": "true",
         "UNDERC0DE_REQUEST_INTERVAL_MS": "1500"
       }
     }

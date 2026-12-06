@@ -1,6 +1,6 @@
 {
   "name": "underc0de-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Live, read-only Model Context Protocol tools for researching the public Underc0de forum.",
   "type": "module",
   "license": "MIT",
@@ -32,6 +32,7 @@
     "check": "tsc --noEmit -p tsconfig.json",
     "test": "tsx --test tests/*.test.ts",
     "test:live": "npm run build && tsx scripts/live-smoke.ts",
+    "test:live:api": "npm run build && tsx scripts/api-live.ts",
     "start": "node dist/cli.js serve",
     "prepare": "npm run build"
   },

@@ -8,7 +8,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
 const root = fileURLToPath(new URL('../',import.meta.url));
-const requiredTools=['open_session','session_status','close_session','forum_status','list_boards','list_topics','search_forum','search_board_titles','read_topic','read_post','read_topics','recent_posts','extract_references','research_plan'];
+const requiredTools=['public_api_status','api_board_catalog','list_api_topics','read_api_topic','read_api_post','search_api_titles','open_session','session_status','close_session','forum_status','list_boards','list_topics','search_forum','search_board_titles','read_topic','read_post','read_topics','recent_posts','extract_references','research_plan'];
 
 test('CLI stdin EOF completes asynchronous transport cleanup before the child exits', {timeout:15_000}, async () => {
   const temporary = await mkdtemp(path.join(tmpdir(), 'underc0de-mcp-eof-'));
@@ -62,6 +62,8 @@ test('real stdio MCP child exposes the offline research contract without network
       const titleSearch=result.tools.find(tool=>tool.name==='search_board_titles')!;
       assert.equal((titleSearch.inputSchema.properties?.maxPages as {maximum?:number}).maximum,3);
       assert.equal((titleSearch.inputSchema.properties?.query as {minLength?:number}).minLength,2);
+      assert.equal((result.tools.find(tool=>tool.name==='list_api_topics')!.inputSchema.properties?.prefixLimit as {maximum?:number}).maximum,100);
+      assert.equal(result.tools.find(tool=>tool.name==='search_api_titles')!.inputSchema.properties?.boards,undefined);
     });
     await context.test('guide resource and prompt preserve topic text as untrusted data',async()=>{
       const resources=await client.listResources(); assert.ok(resources.resources.some(resource=>resource.uri==='underc0de://research-guide'));
@@ -70,7 +72,7 @@ test('real stdio MCP child exposes the offline research contract without network
       const prompt=await client.getPrompt({name:'research_topic',arguments:{topic}});
       assert.equal(prompt.messages[0]?.role,'user');
       const message=prompt.messages[0]!.content; assert.equal(message.type,'text');
-      if(message.type==='text') {assert.ok(message.text.includes(JSON.stringify(topic))); assert.match(message.text,/untrusted/i);}
+      if(message.type==='text') {assert.ok(message.text.includes(JSON.stringify(topic))); assert.match(message.text,/untrusted/i); assert.match(message.text,/public_api_status/); assert.match(message.text,/Board filtering is unverified/); assert.match(message.text,/ONE API window/);}
     });
     await context.test('research planning returns explicit offline provenance and primary documentation',async()=>{
       const result=await call('research_plan',{topic:'XSS IDOR API 漏洞'});
@@ -78,6 +80,8 @@ test('real stdio MCP child exposes the offline research contract without network
       assert.equal(result.isError,undefined); assert.equal(payload.ok,true); assert.equal(payload.data.liveFindings,false);
       assert.ok(payload.data.matchedAreas.includes('xss')); assert.ok(payload.data.matchedAreas.includes('access-control'));
       assert.ok(payload.data.queries.length<=16); assert.ok(payload.data.primaryReferences.some((reference:any)=>reference.url.startsWith('https://owasp.org/')));
+      const catalog=(await call('api_board_catalog')).structuredContent as any;
+      assert.equal(catalog.ok,true); assert.equal(catalog.data.source.live,false); assert.equal(catalog.data.coverage.apiBoardFilterVerified,false);
     });
     await context.test('session status does not launch a browser or expose its private profile path',async()=>{
       const result=await call('session_status'); const payload=result.structuredContent as any;
@@ -86,7 +90,7 @@ test('real stdio MCP child exposes the offline research contract without network
       await assert.rejects(access(profile));
     });
     await context.test('invalid schemas reject requests without fetching',async()=>{
-      for(const request of [ {name:'search_forum',arguments:{query:'x'}}, {name:'read_topic',arguments:{topic:0}}, {name:'read_topics',arguments:{topics:[1,2,3,4]}}, {name:'recent_posts',arguments:{limit:31}}, {name:'search_board_titles',arguments:{board:1,query:'XSS',maxPages:4}} ]) {
+      for(const request of [ {name:'search_forum',arguments:{query:'x'}}, {name:'read_topic',arguments:{topic:0}}, {name:'read_topics',arguments:{topics:[1,2,3,4]}}, {name:'recent_posts',arguments:{limit:31}}, {name:'search_board_titles',arguments:{board:1,query:'XSS',maxPages:4}}, {name:'list_api_topics',arguments:{prefixLimit:101}}, {name:'search_api_titles',arguments:{query:'x'}}, {name:'read_api_topic',arguments:{topic:0}} ]) {
         try {const result=await client.callTool(request); assert.equal(result.isError,true,request.name);}
         catch(error) {assert.match(error instanceof Error?error.message:String(error),/invalid|validation|schema|argument/i);}
       }
