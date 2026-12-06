@@ -23,3 +23,5 @@ tmp/
 *.cookies.json
 browser-state.json
 session.lock
+session-checkpoint.json
+session-checkpoint.json.*.tmp

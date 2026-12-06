@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { EventEmitter } from 'node:events';
+import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -8,6 +9,7 @@ import type { Browser, Page } from 'playwright-core';
 import { BrowserSession, browserAccess, browserEndpoint, browserNavigationAllowed, browserRetryAfter, resolveCdpEndpoint } from '../src/browser.js';
 import { loadConfig, validateCdpEndpoint, type Config } from '../src/config.js';
 import type { BrowserReadResult } from '../src/browser-read.js';
+import { writeSessionCheckpoint } from '../src/session-checkpoint.js';
 
 const HOME = 'https://underc0de.org/foro/';
 const readableHtml = '<html><head><title>Underc0de</title></head><body><header><a href="/foro/index.php?action=login">Login</a></header><div id="boardindex_table">Public board</div></body></html>';
@@ -24,23 +26,32 @@ class FakePage extends EventEmitter {
   browserFetches = 0;
   fetchResult: BrowserReadResult = { ok: false, reason: 'network_error' };
   routeHandler?: (route: unknown) => Promise<void>;
+  onGoto?: () => Promise<void>;
+  afterGotoResponse?: () => Promise<void>;
+  contentReads = 0;
+  routeInstalls = 0;
+  timeOrigin = Date.now() - 1000;
+  performanceStatus = 0;
+  metadataGate?: Promise<void>;
   closed = false;
   url() { return this.currentUrl; }
   isClosed() { return this.closed; }
   setDefaultTimeout() { if (this.throwOnSetup) throw new Error('fixture setup error'); }
-  async content() { await this.gate; return this.html; }
+  async content() { this.contentReads++; await this.gate; return this.html; }
   async evaluate(_fn?: unknown, args?: { target?: string }) {
     if (args?.target) { this.browserFetches++; return this.fetchResult; }
-    return { origin: Date.now(), status: 0 };
+    await this.metadataGate;
+    return { origin: this.timeOrigin, status: this.performanceStatus };
   }
   mainFrame() { return this; }
-  async route(_pattern: string, callback: (route: unknown) => Promise<void>) { this.routeHandler = callback; }
+  async route(_pattern: string, callback: (route: unknown) => Promise<void>) { this.routeInstalls++; this.routeHandler = callback; }
   async unroute() { this.routeHandler = undefined; }
   response(headers: Record<string, string> = {}) {
-    return { request: () => ({ isNavigationRequest: () => true }), frame: () => this, status: () => this.status, headers: () => ({ 'content-type': 'text/html; charset=utf-8', ...headers }), url: () => this.currentUrl, ok: () => this.status >= 200 && this.status < 300 };
+    const status = this.status, url = this.currentUrl;
+    return { request: () => ({ isNavigationRequest: () => true }), frame: () => this, status: () => status, headers: () => ({ 'content-type': 'text/html; charset=utf-8', ...headers }), url: () => url, ok: () => status >= 200 && status < 300 };
   }
   report(status: number, headers: Record<string, string> = {}) { this.status = status; this.emit('response', this.response(headers)); }
-  async goto(url: string) { this.currentUrl = url; this.navigations++; const response = this.response(); this.emit('response', response); return response; }
+  async goto(url: string) { this.currentUrl = url; this.navigations++; await this.onGoto?.(); const response = this.response(); this.emit('response', response); await this.afterGotoResponse?.(); return response; }
 }
 
 async function fixture(overrides: Partial<Config> = {}, attachment?: 'profile' | 'cdp') {
@@ -64,12 +75,13 @@ async function fixture(overrides: Partial<Config> = {}, attachment?: 'profile' |
     newBrowserCDPSession: async () => ({ send: async (command: string) => { if (command === 'Browser.close') { metrics.closes++; connected = false; } return { userAgent: page.headless ? 'HeadlessChrome/fixture' : 'Chrome/fixture' }; }, detach: async () => {} }),
     close: async () => { metrics.disconnects++; connected = false; },
   }) as unknown as Browser;
-  const session = new BrowserSession(config, {
+  const createSession = () => new BrowserSession(config, {
     connect: async endpoint => { assert.equal(endpoint, 'ws://127.0.0.1:1024/devtools/browser/fixture-endpoint'); metrics.connections++; connected = true; return browser; },
     launch: () => { metrics.launches++; throw new Error('No real browser may be launched by an offline test'); },
     locateExecutable: () => 'fixture-browser',
   });
-  return { directory, profile, config, page, pages, metrics, session, cleanup: async () => { await session.close(); await rm(directory, { recursive: true, force: true }); } };
+  const session = createSession();
+  return { directory, profile, config, page, pages, metrics, session, createSession, cleanup: async () => { await session.close(); await rm(directory, { recursive: true, force: true }); } };
 }
 
 test('closing the selected tab reuses its browser connection and releases all old listeners', async () => {
@@ -246,6 +258,254 @@ test('retries preserve an existing challenge and read the solved document withou
     assert.equal(solved.transport, 'existing_document');
     assert.equal(solved.html, readableHtml);
     assert.equal(f.page.navigations, 0);
+  } finally { await f.cleanup(); }
+});
+
+test('a challenge blocks different queued URLs without resetting the verification document', async () => {
+  const f = await fixture();
+  try {
+    f.page.html = challengeHtml;
+    await f.session.openSession();
+    const results = await Promise.allSettled([
+      f.session.read('/foro/index.php?topic=21.0', { fresh: true }),
+      f.session.read('/foro/index.php?board=205.0'),
+      f.session.read('/foro/index.php?action=search', { fresh: true }),
+    ]);
+    for (const result of results) {
+      assert.equal(result.status, 'rejected');
+      if (result.status === 'rejected') {
+        assert.equal(result.reason.code, 'CHALLENGE_REQUIRED');
+        assert.equal(result.reason.details.challengeScope, 'session');
+        assert.equal(result.reason.details.pagePreserved, true);
+      }
+    }
+    assert.equal(f.page.currentUrl, HOME);
+    assert.equal(f.page.html, challengeHtml);
+    assert.equal(f.page.navigations, 0);
+    assert.equal(f.page.browserFetches, 0);
+    assert.equal(f.page.routeInstalls, 0);
+    assert.equal((await f.session.status()).activity.challengeBlocks, 3);
+    assert.equal(f.session.cacheStats().entries, 0);
+  } finally { await f.cleanup(); }
+});
+
+test('resuming another URL after verification fetches that URL instead of returning the solved homepage', async () => {
+  const f = await fixture();
+  const target = HOME + 'index.php?topic=22.0';
+  try {
+    f.page.html = challengeHtml;
+    await f.session.openSession();
+    await assert.rejects(f.session.read('/foro/index.php?topic=22.0', { fresh: true }), { code: 'CHALLENGE_REQUIRED' });
+    f.page.html = readableHtml;
+    f.page.report(200);
+    f.page.fetchResult = { ok: true, url: target, status: 200, html: '<title>Topic 22</title>', encoding: 'utf-8', fetchedAt: new Date().toISOString(), cloudflareChallenge: false };
+    const result = await f.session.read('/foro/index.php?topic=22.0', { fresh: true });
+    assert.equal(result.sourceUrl, target);
+    assert.equal(result.html, '<title>Topic 22</title>');
+    assert.equal(result.transport, 'browser_fetch');
+    assert.equal(f.page.navigations, 0);
+    assert.equal(f.page.routeInstalls, 0);
+  } finally { await f.cleanup(); }
+});
+
+test('attachment prefers an already readable forum tab to a stale challenge and ignores unrelated tabs', async () => {
+  const f = await fixture({}, 'cdp');
+  try {
+    f.page.html = challengeHtml;
+    const unrelated = new FakePage(); unrelated.currentUrl = 'https://example.test/private';
+    const ready = new FakePage(); ready.currentUrl = HOME + 'index.php?board=205.0';
+    f.pages.push(unrelated, ready);
+    const status = await f.session.openSession();
+    assert.equal(status.state, 'ready');
+    assert.equal(status.url, ready.currentUrl);
+    assert.equal(unrelated.contentReads, 0);
+    assert.equal(f.page.navigations + ready.navigations, 0);
+    assert.equal(f.page.listenerCount('response'), 0);
+    assert.equal(ready.listenerCount('response'), 1);
+    assert.equal(f.metrics.connections, 1);
+  } finally { await f.cleanup(); }
+});
+
+test('forum tab selection is bounded and never opens a replacement for an existing challenge', async () => {
+  const f = await fixture({}, 'cdp');
+  try {
+    f.page.html = challengeHtml;
+    for (let i = 0; i < 8; i++) { const page = new FakePage(); page.html = challengeHtml; f.pages.push(page); }
+    f.pages[8]!.html = readableHtml;
+    assert.equal((await f.session.openSession()).state, 'challenge');
+    assert.equal(f.pages[8]!.contentReads, 0);
+    assert.equal(f.pages.length, 9);
+    assert.equal(f.page.navigations, 0);
+  } finally { await f.cleanup(); }
+});
+
+test('tab selection skips a readable-looking upstream error when navigation timing reports its failure', async () => {
+  const f = await fixture({}, 'cdp');
+  try {
+    f.page.performanceStatus = 503;
+    const ready = new FakePage(); ready.performanceStatus = 200;
+    f.pages.push(ready);
+    const status = await f.session.openSession();
+    assert.equal(status.state, 'ready');
+    assert.equal(status.httpStatus, 200);
+    assert.equal(f.page.listenerCount('response'), 0);
+    assert.equal(ready.listenerCount('response'), 1);
+  } finally { await f.cleanup(); }
+});
+
+test('unresponsive optional metadata cannot hold a successful read or shutdown indefinitely', { timeout: 3000 }, async () => {
+  const f = await fixture({}, 'cdp');
+  const target = HOME + 'index.php?topic=32.0';
+  let release = () => {};
+  try {
+    await f.session.openSession();
+    f.page.report(200);
+    f.page.metadataGate = new Promise<void>(resolve => { release = resolve; });
+    f.page.fetchResult = { ok: true, url: target, status: 200, html: '<title>Topic 32</title>', encoding: 'utf-8', fetchedAt: new Date().toISOString(), cloudflareChallenge: false };
+    const result = await f.session.read('/foro/index.php?topic=32.0', { fresh: true });
+    assert.equal(result.transport, 'browser_fetch');
+    assert.equal(result.httpStatus, 200);
+    assert.equal((await f.session.read('/foro/index.php?topic=32.0')).cacheHit, true);
+    await f.session.close();
+    assert.equal(f.metrics.disconnects, 1);
+  } finally { release(); await f.cleanup(); }
+});
+
+test('navigation interception exists only for MCP goto and is removed on success and failure', async () => {
+  const f = await fixture({ browserFetch: false });
+  try {
+    await f.session.openSession();
+    assert.equal(f.page.routeHandler, undefined);
+    f.page.onGoto = async () => { assert.equal(typeof f.page.routeHandler, 'function'); };
+    await f.session.read('/foro/index.php?topic=23.0', { fresh: true });
+    assert.equal(f.page.routeHandler, undefined);
+    f.page.onGoto = async () => { assert.equal(typeof f.page.routeHandler, 'function'); throw new Error('Synthetic navigation failure'); };
+    await assert.rejects(f.session.read('/foro/index.php?topic=24.0', { fresh: true }), { code: 'NAVIGATION_FAILED' });
+    assert.equal(f.page.routeHandler, undefined);
+    assert.equal((await f.session.status()).navigationInterception, 'mcp_navigation_only');
+  } finally { await f.cleanup(); }
+});
+
+test('a navigation challenge removes interception and remains protected from the next different tool', async () => {
+  const f = await fixture({ browserFetch: false });
+  try {
+    await f.session.openSession();
+    f.page.onGoto = async () => { f.page.html = challengeHtml; f.page.status = 403; };
+    await assert.rejects(f.session.read('/foro/index.php?topic=25.0', { fresh: true }), { code: 'CHALLENGE_REQUIRED' });
+    assert.equal(f.page.routeHandler, undefined);
+    await assert.rejects(f.session.read('/foro/index.php?topic=26.0', { fresh: true }), { code: 'CHALLENGE_REQUIRED' });
+    assert.equal(f.page.navigations, 1);
+    assert.equal(f.page.currentUrl, HOME + 'index.php?topic=25.0');
+    assert.equal(f.page.routeInstalls, 1);
+  } finally { await f.cleanup(); }
+});
+
+test('a resolved challenge navigation cannot overwrite the newer successful document response', async () => {
+  const f = await fixture({ browserFetch: false });
+  try {
+    await f.session.openSession();
+    f.page.onGoto = async () => { f.page.html = challengeHtml; f.page.status = 403; };
+    f.page.afterGotoResponse = async () => { f.page.html = readableHtml; f.page.report(200); };
+    const result = await f.session.read('/foro/index.php?topic=31.0', { fresh: true });
+    assert.equal(result.httpStatus, 200);
+    assert.equal(result.httpStatusSource, 'navigation_response');
+    assert.equal((await f.session.status()).state, 'ready');
+    assert.equal(f.page.routeHandler, undefined);
+  } finally { await f.cleanup(); }
+});
+
+test('the temporary guard still blocks foreign and account-action redirects before following them', async () => {
+  const f = await fixture({ browserFetch: false });
+  try {
+    await f.session.openSession();
+    for (const target of ['https://example.test/foro/', HOME + 'index.php?action=logout']) {
+      let aborted = false;
+      f.page.onGoto = async () => {
+        await f.page.routeHandler!({
+          request: () => ({ isNavigationRequest: () => true, frame: () => f.page, redirectedFrom: () => null, url: () => target, method: () => 'GET' }),
+          abort: async () => { aborted = true; },
+          continue: async () => { assert.fail('Unsafe redirect must be aborted'); },
+        });
+        throw new Error('Synthetic redirect blocked');
+      };
+      await assert.rejects(f.session.read('/foro/index.php?topic=27.0', { fresh: true }), { code: 'UNSAFE_REDIRECT' });
+      assert.equal(aborted, true);
+      assert.equal(f.page.routeHandler, undefined);
+    }
+  } finally { await f.cleanup(); }
+});
+
+test('a new MCP process restores Retry-After for the same running browser before another request', async () => {
+  const f = await fixture({}, 'cdp');
+  const target = HOME + 'index.php?topic=28.0';
+  let resumed: BrowserSession | undefined;
+  try {
+    await f.session.openSession();
+    f.page.report(200);
+    f.page.fetchResult = { ok: true, url: target, status: 429, html: '<title>Rate limit</title>', encoding: 'utf-8', fetchedAt: new Date().toISOString(), cloudflareChallenge: false, retryAfter: '120' };
+    await assert.rejects(f.session.read('/foro/index.php?topic=28.0', { fresh: true }), { code: 'RATE_LIMITED' });
+    await f.session.close();
+    resumed = f.createSession();
+    const state = await resumed.openSession();
+    assert.equal(state.state, 'ready');
+    assert.equal(state.checkpointRestored, true);
+    assert.ok(state.retryAfterMs > 100_000);
+    await assert.rejects(resumed.read('/foro/index.php?topic=29.0', { fresh: true }), { code: 'RATE_LIMITED' });
+    assert.equal(f.page.browserFetches, 1);
+    assert.equal(f.page.navigations, 0);
+    const checkpoint = await readFile(path.join(f.directory, 'session-checkpoint.json'), 'utf8');
+    assert.equal(checkpoint.includes('ws://'), false);
+    assert.equal(checkpoint.includes('<title>'), false);
+    assert.equal(checkpoint.includes(f.profile.replaceAll('\\', '\\\\')), false);
+  } finally { await resumed?.close(); await f.cleanup(); }
+});
+
+test('matching document identity restores explicit challenge evidence after MCP reconnects', async () => {
+  const f = await fixture({}, 'cdp');
+  let resumed: BrowserSession | undefined;
+  try {
+    await f.session.openSession();
+    f.page.report(403, { 'cf-mitigated': 'challenge' });
+    assert.equal((await f.session.openSession()).state, 'challenge');
+    await f.session.close();
+    resumed = f.createSession();
+    const state = await resumed.openSession();
+    assert.equal(state.state, 'challenge');
+    assert.equal(state.httpStatus, 403);
+    assert.equal(state.httpStatusSource, 'navigation_response');
+    assert.equal(state.checkpointRestored, true);
+    await assert.rejects(resumed.read('/foro/index.php?topic=30.0', { fresh: true }), { code: 'CHALLENGE_REQUIRED' });
+    assert.equal(f.page.navigations, 0);
+    assert.equal(f.page.browserFetches, 0);
+  } finally { await resumed?.close(); await f.cleanup(); }
+});
+
+test('a manually reloaded document cannot inherit an older challenge status at the same URL', async () => {
+  const f = await fixture({}, 'cdp');
+  let resumed: BrowserSession | undefined;
+  try {
+    await f.session.openSession();
+    f.page.report(403, { 'cf-mitigated': 'challenge' });
+    await f.session.openSession();
+    await f.session.close();
+    f.page.timeOrigin += 100;
+    resumed = f.createSession();
+    const state = await resumed.openSession();
+    assert.equal(state.state, 'ready');
+    assert.equal(state.httpStatus, null);
+    assert.equal(state.checkpointRestored, true, 'pacing may restore while stale document evidence is discarded');
+    assert.equal(f.page.navigations, 0);
+  } finally { await resumed?.close(); await f.cleanup(); }
+});
+
+test('a checkpoint from another browser cannot inject old challenge or cooldown state', async () => {
+  const f = await fixture({}, 'cdp');
+  try {
+    await writeSessionCheckpoint(f.directory, { version: 1, browserId: createHash('sha256').update('different-browser').digest('hex'), url: HOME, timeOrigin: f.page.timeOrigin, httpStatus: 403, httpStatusSource: 'navigation_response', cloudflareChallenge: true, lastStarted: Date.now(), cooldownUntil: Date.now() + 120_000, pendingChallenge: HOME });
+    const state = await f.session.openSession();
+    assert.equal(state.state, 'ready');
+    assert.equal(state.checkpointRestored, false);
+    assert.equal(state.retryAfterMs, 0);
   } finally { await f.cleanup(); }
 });
 
