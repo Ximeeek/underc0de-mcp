@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Fixed all six Underc0de findings from the fresh three-server deep audit of 6 December 2026: displayed-author and code fidelity, RSS excerpt provenance and exact recovery, canonical data-directory root rejection, end-to-end cancellation and shared operation deadlines, and Spanish member-only citation detection. Authentication navigation is separated from source references, including the observed `action=signup` route. Interrupted multi-page and batch reads preserve evidence with explicit continuation. Added real SDK, controlled transport/browser and source-fidelity regressions. See [deep-audit repairs](docs/deep-audit-remediation-2026-12-06.md).
+
 Fixed research-audit findings F01/F10/F11/F12: native evidence truncation now shares Unicode scalar-boundary rules with API source windows; split continuation starts fail explicitly; prompt guidance recognizes HTTP/browser/solver availability; supported helper HTTP errors preserve sanitized timeout/failure semantics; and initialization, CLI and default User-Agent versions derive from the package manifest. Added reconstruction, aggregate-budget, metadata, stdio and helper-diagnostic regressions. See [repair details](docs/audit-remediation.md) and [operational configuration](docs/unattended-html.md).
 
 Added an unattended native-HTML transport through a configured loopback FlareSolverr-compatible helper. `UNDERC0DE_TRANSPORT=solver` reads rendered HTML directly; `auto` recovers HTTP admission failures through the helper when `UNDERC0DE_HTML_SOLVER_URL` is configured, without starting the normal browser or requiring `auth`. Explicit browser challenges can use the same fallback. API tools remain independent.

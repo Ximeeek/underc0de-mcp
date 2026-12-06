@@ -1,5 +1,7 @@
 # Underc0de MCP
 
+The [fresh deep-audit repair report](docs/deep-audit-remediation-2026-12-06.md) documents source fidelity, RSS provenance, canonical path validation, localized hidden citations, cancellation, and resumable operation deadlines.
+
 [![CI](https://github.com/Ximeeek/underc0de-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/Ximeeek/underc0de-mcp/actions/workflows/ci.yml)
 
 [Polski](README.pl.md) · [Official API](docs/official-api.md) · [API validation](docs/public-api-validation.json) · [Access research](docs/access-research.md) · [Feature rationale](docs/feature-research.md)

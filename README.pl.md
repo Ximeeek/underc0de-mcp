@@ -1,5 +1,7 @@
 # Underc0de MCP
 
+[Raport napraw po nowym audycie](docs/deep-audit-remediation-2026-12-06.md) opisuje wierne odczyty autorów i kodu, pochodzenie skrótów RSS, walidację ścieżek, ukryte odnośniki, anulowanie żądań i wznawianie przerwanych odczytów.
+
 [![CI](https://github.com/Ximeeek/underc0de-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/Ximeeek/underc0de-mcp/actions/workflows/ci.yml)
 
 [English](README.md) · [Oficjalne API](docs/official-api.md) · [Walidacja API](docs/public-api-validation.json) · [Badania dostępu](docs/access-research.md) · [Uzasadnienie funkcji](docs/feature-research.md)
