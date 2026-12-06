@@ -50,6 +50,7 @@ test('real stdio MCP child exposes the offline research contract without network
   const call=async(name:string,args:Record<string,unknown>={})=>client.callTool({name,arguments:args},undefined,{timeout:10_000});
   try {
     await client.connect(transport);
+    assert.equal(client.getServerVersion()?.version, JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).version);
     await context.test('tool discovery exposes bounded schemas and honest local-session annotations',async()=>{
       const result=await client.listTools();
       assert.deepEqual(result.tools.map(tool=>tool.name).sort(),[...requiredTools].sort());

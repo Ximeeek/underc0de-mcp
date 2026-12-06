@@ -2,6 +2,7 @@ import { existsSync, statSync } from 'node:fs';
 import { homedir, platform } from 'node:os';
 import path from 'node:path';
 import { ForumError } from './errors.js';
+import { VERSION } from './version.js';
 
 export type Config = {
   requestIntervalMs: number;
@@ -70,7 +71,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     if (!relative || !relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative)) throw new ForumError('INVALID_CONFIG', 'UNDERC0DE_DATA_DIR must be outside the explicitly attached personal profile so MCP cannot write its lock into that profile.', { setting: 'UNDERC0DE_DATA_DIR' });
   }
   if (path.parse(dataDir).root === path.resolve(dataDir)) throw new ForumError('INVALID_CONFIG', 'UNDERC0DE_DATA_DIR must be a dedicated directory, not a filesystem root.', { setting: 'UNDERC0DE_DATA_DIR' });
-  const userAgent = env.UNDERC0DE_USER_AGENT?.trim() || 'underc0de-mcp/0.1.0 (read-only public research)';
+  const userAgent = env.UNDERC0DE_USER_AGENT?.trim() || `underc0de-mcp/${VERSION} (read-only public research)`;
   if (userAgent.length > 256 || /[\x00-\x1f\x7f]/.test(userAgent)) throw new ForumError('INVALID_CONFIG', 'UNDERC0DE_USER_AGENT must be at most 256 characters without control characters.', { setting: 'UNDERC0DE_USER_AGENT' });
   return {
     requestIntervalMs: integer('UNDERC0DE_REQUEST_INTERVAL_MS', 1500, 500, 60_000),

@@ -7,8 +7,9 @@ import { ForumHttpClient } from './http.js';
 import { ForumTransport } from './transport.js';
 import { researchGuide, planResearch } from './research.js';
 import { API_MAX_PREFIX, PublicForumApi } from './public-api.js';
+import { VERSION } from './version.js';
 
-export const VERSION = '0.2.0';
+export { VERSION };
 const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
 const reference = z.union([z.number().int().min(1).max(2_147_483_647), z.string().trim().min(1).max(2048)]).describe('Numeric ID or public underc0de.org URL. Legacy http links are normalized to HTTPS; arbitrary hosts/actions are rejected.');
 const fresh = z.boolean().optional().describe('Skip the short-lived memory cache. Message, topic and RSS reads default true.');
