@@ -293,6 +293,8 @@ The API client and each native HTML backend own separate memory-only caches, eac
 
 Successful JSON payloads are capped at 250,000 JavaScript string characters. Complete MCP wire size is larger because text and structured forms are both returned. Per-message and aggregate budgets can shorten a result before the overall cap; inspect omission/truncation metadata.
 
+Native HTML message windows use UTF-16 source offsets over text, code blocks, then quotations. Follow `body.coverage.nextContentOffset` with `read_post` for the same exact message; an offset inside a surrogate pair fails explicitly. Per-item and aggregate truncation ends before a split Unicode character, so a window can be one code unit shorter than its budget. The same boundary rule applies to snippets, extracted code, labels and quote attributions without replacing source characters.
+
 These are client limits, not an operator-granted quota. No guaranteed Underc0de request allowance, exhaustive search count or permanent page size has been established. Respect rate-limit/cooldown responses. A valid current session does not guarantee future access.
 
 ## Commands and validation

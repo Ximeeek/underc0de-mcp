@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { load } from 'cheerio';
 import type { Config } from './config.js';
 import { ForumError } from './errors.js';
+import { isUnicodeBoundary, unicodeEnd } from './unicode.js';
 import { MAX_CACHE_BYTES, MAX_PENDING_REQUESTS } from './http.js';
 import { researchBoards, RESEARCH_BOARDS_VERIFIED_ON } from './research.js';
 import { boardReference, topicReference, id, ORIGIN } from './urls.js';
@@ -56,13 +57,10 @@ function windowText(text: string, maxChars: number, start = 0) {
   bounded(start, 0, 16_777_216, 'contentOffset');
   bounded(maxChars, 0, 50_000, 'maxContentChars');
   if (start > text.length) throw new ForumError('INVALID_ARGUMENT', 'contentOffset exceeds this message source markup length.', { contentCharactersTotal: text.length });
-  const isHighSurrogate = (index: number) => { const code = text.charCodeAt(index); return code >= 0xD800 && code <= 0xDBFF; };
-  const isLowSurrogate = (index: number) => { const code = text.charCodeAt(index); return code >= 0xDC00 && code <= 0xDFFF; };
-  if (start > 0 && start < text.length && isHighSurrogate(start - 1) && isLowSurrogate(start)) {
+  if (!isUnicodeBoundary(text, start)) {
     throw new ForumError('INVALID_ARGUMENT', 'contentOffset cannot split a Unicode character.', { contentCharactersTotal: text.length });
   }
-  let end = Math.min(text.length, start + maxChars);
-  if (end < text.length && end > start && isHighSurrogate(end - 1) && isLowSurrogate(end)) end--;
+  let end = unicodeEnd(text, start + maxChars);
   const sourceMarkup = text.slice(start, end);
   end = start + sourceMarkup.length;
   return { format: 'mixed_smf_markup' as const, sourceMarkup, coverage: { contentOffset: start, contentCharactersTotal: text.length, returnedContentCharacters: sourceMarkup.length, nextContentOffset: end < text.length ? end : null, contentTruncated: start > 0 || end < text.length, order: 'original_source_markup', externalUrlsFetched: false, codeExecuted: false } };

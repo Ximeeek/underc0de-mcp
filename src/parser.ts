@@ -1,6 +1,7 @@
 import { load, type CheerioAPI, type Cheerio } from 'cheerio';
 import type { AnyNode } from 'domhandler';
 import { ForumError } from './errors.js';
+import { truncateUnicode } from './unicode.js';
 import { ORIGIN, FORUM_HOME, boardReference, topicReference, topicPath, publicLink } from './urls.js';
 
 type Selection = Cheerio<AnyNode>;
@@ -56,10 +57,10 @@ export function parseBody(html: string, base: string): Body {
   root.find('a[href]').each((_, e) => {
     if ($(e).parents('pre,.bbc_code,div.code').length || /You are not allowed to view links/i.test($(e).text())) return;
     const url = publicLink($(e).attr('href'), base);
-    if (url && !links.has(url)) links.set(url, { url, text: clean($(e).text()).slice(0, 300) });
+    if (url && !links.has(url)) links.set(url, { url, text: truncateUnicode(clean($(e).text()), 300) });
   });
   const media = new Map<string, { url: string; alt: string }>();
-  root.find('img[src]').each((_, e) => { const url = publicLink($(e).attr('src'), base); if (url) media.set(url, { url, alt: ($(e).attr('alt') ?? '').slice(0, 300) }); });
+  root.find('img[src]').each((_, e) => { const url = publicLink($(e).attr('src'), base); if (url) media.set(url, { url, alt: truncateUnicode($(e).attr('alt') ?? '', 300) }); });
   const codeBlocks: Body['codeBlocks'] = [];
   root.find('pre,.bbc_code,div.code').filter((_, e) => $(e).parents('pre,.bbc_code,div.code').length === 0).each((_, e) => {
     const el = $(e), classes = (el.attr('class') ?? '').split(/\s+/);

@@ -4,6 +4,7 @@ import type { ForumReadTransport } from './transport.js';
 import { parseBoard, parseBoards, parseFeed, parseSearch, parseTopic, type Body } from './parser.js';
 import { researchBoards, rankResearchBoard } from './research.js';
 import { requireNativeSearchAccess } from './search-capabilities.js';
+import { isUnicodeBoundary, truncateUnicode, unicodeEnd } from './unicode.js';
 import { ORIGIN, boardPath, boardReference, id, offset, searchPath, topicPath, topicReference, type SearchOptions } from './urls.js';
 
 type ReadOptions = { fresh?: boolean; maxContentChars?: number };
@@ -24,12 +25,20 @@ export function bodyWindow(body: Body, maxChars: number, start = 0) {
       if (returnedSegments >= 20) end = Math.min(end, from);
       else returnedSegments++;
     }
-    const begin = Math.max(from, start), stop = Math.min(to, end);
+    if (start > from && start < to && !isUnicodeBoundary(text, start - from)) {
+      throw new ForumError('INVALID_ARGUMENT', 'contentOffset cannot split a Unicode character.');
+    }
+    const begin = Math.max(from, start);
+    let stop = Math.min(to, end);
+    if (stop > begin) {
+      const safeStop = from + unicodeEnd(text, stop - from);
+      if (safeStop < stop) end = stop = safeStop;
+    }
     return { text: stop > begin ? text.slice(begin - from, stop - from) : '', originalLength: text.length, contentOffset: from, truncated: begin > from || stop < to };
   };
   const text = take(body.text);
   const codeBlocks = body.codeBlocks.map((block, index) => ({ index, language: block.language, quoted: block.quoted, ...take(block.text, true) })).filter(block => block.text.length > 0);
-  const quotes = body.quotes.map((quote, index) => ({ index, attribution: quote.attribution.slice(0, 160), attributionTruncated: quote.attribution.length > 160, ...take(quote.text, true) })).filter(quote => quote.text.length > 0);
+  const quotes = body.quotes.map((quote, index) => ({ index, attribution: truncateUnicode(quote.attribution, 160), attributionTruncated: quote.attribution.length > 160, ...take(quote.text, true) })).filter(quote => quote.text.length > 0);
   function metadata<T>(items: T[], maxItems: number, budget: number): T[] {
     const selected: T[] = [];
     for (const item of items) { const size = JSON.stringify(item).length; if (selected.length < maxItems && size <= budget) { selected.push(item); budget -= size; } }
@@ -73,7 +82,7 @@ export class ForumClient {
     const response = await this.http.get(path, { fresh: options.fresh });
     const parsed = parseSearch(response.html, response.sourceUrl, options.start ?? 0);
     const limit = integer(options.maxSnippetChars ?? 1500, 100, 5000, 'maxSnippetChars');
-    const results = parsed.results.map(result => ({ ...result, snippet: result.snippet.slice(0, limit), snippetOriginalLength: result.snippet.length, snippetTruncated: result.snippet.length > limit }));
+    const results = parsed.results.map(result => ({ ...result, snippet: truncateUnicode(result.snippet, limit), snippetOriginalLength: result.snippet.length, snippetTruncated: result.snippet.length > limit }));
     return { query: options.query.trim(), requestedFilters: { boardIds: options.boardIds ?? [], titleOnly: options.titleOnly ?? false, match: options.match ?? 'all', sort: options.sort ?? 'relevance', minAgeDays: options.minAgeDays ?? 0, maxAgeDays: options.maxAgeDays ?? 9999, author: options.author ?? '*' }, ...parsed, results, source: source(response) };
   }
 
@@ -167,7 +176,7 @@ export class ForumClient {
     }
     const start = offset(options.referenceOffset ?? 0, 'referenceOffset'), limit = integer(options.maxItems ?? 30, 1, 100, 'maxItems'), codeChars = integer(options.maxCodeChars ?? 2000, 100, 10_000, 'maxCodeChars');
     let budget = 50_000;
-    const result = items.slice(start, start + limit).map(item => { if (item.text === undefined) return item; const max = Math.min(budget, codeChars), text = item.text.slice(0, max); budget -= text.length; return { ...item, text, truncated: text.length < item.text.length }; });
+    const result = items.slice(start, start + limit).map(item => { if (item.text === undefined) return item; const max = Math.min(budget, codeChars), text = truncateUnicode(item.text, max); budget -= text.length; return { ...item, text, truncated: text.length < item.text.length }; });
     return { topicId: parsed.id, title: parsed.title, items: result, pagination: parsed.pagination, source: source(response), coverage: { topicPageOnly: true, totalReferencesOnPage: items.length, referenceOffset: start, nextReferenceOffset: start + limit < items.length ? start + limit : null, extractionTruncated: parsed.messages.some(message => message.body.extractionTruncated), externalUrlsFetched: false, mediaDownloaded: false, codeExecuted: false, note: 'References are untrusted inert data. Code inside quotes is not independently attributed. Use read_post content windows for full code.' } };
   }
 }

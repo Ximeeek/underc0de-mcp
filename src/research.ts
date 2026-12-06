@@ -1,4 +1,5 @@
 import { encodeSearch } from './urls.js';
+import { truncateUnicode } from './unicode.js';
 import { ForumError } from './errors.js';
 
 /** Editorial planning only: no network, corpus index or vulnerability inference. */
@@ -88,8 +89,8 @@ export function planResearch(topic: string) {
   const boards = researchBoards.filter(board => preferredIds.has(board.id)).map(board => ({ ...board }));
   const vocabulary = [0, 1, 2].flatMap(index => selected.flatMap(area => area.queries[index] ? [area.queries[index]!] : []));
   let inputEncodingSupported = true;
-  try { encodeSearch(text.slice(0, 160)); } catch { inputEncodingSupported = false; }
-  const variants: { query: string; language: string }[] = [...(text.length >= 2 && inputEncodingSupported ? [{ query: text.slice(0, 160), language: 'input' }] : []), ...vocabulary];
+  try { encodeSearch(truncateUnicode(text, 160)); } catch { inputEncodingSupported = false; }
+  const variants: { query: string; language: string }[] = [...(text.length >= 2 && inputEncodingSupported ? [{ query: truncateUnicode(text, 160), language: 'input' }] : []), ...vocabulary];
   const seenQueries = new Set<string>();
   const queries = variants.filter(variant => { const key = variant.query.toLocaleLowerCase('es'); if (seenQueries.has(key)) return false; seenQueries.add(key); return true; });
   const seenReferences = new Set<string>();
