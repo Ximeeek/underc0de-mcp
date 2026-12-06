@@ -1,4 +1,4 @@
-import { setTimeout as delay } from 'node:timers/promises';
+import { CancellableReads, checkCancelled, interruptible, pause, remainingBudget, TOOL_DEADLINE_MS } from './cancellation.js';
 import { load } from 'cheerio';
 import { browserAccess, safeDocumentUrl } from './browser.js';
 import { validateHtmlSolverUrl, type Config } from './config.js';
@@ -19,8 +19,7 @@ function solveFailure(envelope: Record<string, unknown>): never {
 
 /** Real rendered HTML through a local FlareSolverr-compatible helper, never the forum API. */
 export class HtmlSolverClient {
-  private queue: Promise<unknown> = Promise.resolve();
-  private pending = 0;
+  private reads = new CancellableReads<HttpResult>(MAX_PENDING_REQUESTS, true, 'HTML_SOLVER_TIMEOUT');
   private closed = false;
   private lastStarted = 0;
   private cooldownUntil = 0;
@@ -31,31 +30,31 @@ export class HtmlSolverClient {
 
   constructor(private readonly config: Config, private readonly fetchImpl: typeof fetch = fetch) {}
 
-  async get(input: string, options: { fresh?: boolean } = {}): Promise<HttpResult> {
+  async get(input: string, options: { fresh?: boolean; signal?: AbortSignal } = {}): Promise<HttpResult> {
     const url = publicReadUrl(input).href;
     if (this.closed) throw new ForumError('TRANSPORT_CLOSED', 'The unattended HTML transport has closed.');
     if (!this.config.htmlSolverUrl) throw new ForumError('HTML_SOLVER_NOT_CONFIGURED', 'Configure a local HTML solver endpoint before using this transport.');
-    if (this.pending >= MAX_PENDING_REQUESTS) throw new ForumError('CLIENT_BUSY', 'Too many pending unattended HTML reads.');
-    this.pending++;
     const generation = this.generation;
-    const task = this.queue.then(async () => {
+    return this.reads.get(url, options.signal, Math.min(this.config.htmlSolverTimeoutMs + 5000, TOOL_DEADLINE_MS), async signal => {
       const cached = this.cache.get(url);
       if (!options.fresh && cached && cached.expiresAt > Date.now()) return { ...cached.result, cacheHit: true };
       if (this.cooldownUntil > Date.now()) throw new ForumError('RATE_LIMITED', 'The HTML solver is waiting for the forum cooldown.', { retryAfterMs: this.cooldownUntil - Date.now() });
-      await delay(Math.max(0, this.lastStarted + this.config.requestIntervalMs - Date.now()));
+      await pause(Math.max(0, this.lastStarted + this.config.requestIntervalMs - Date.now()), signal);
       this.lastStarted = Date.now();
-      const result = await this.request(url);
+      const result = await this.request(url, signal);
+      checkCancelled(signal);
       if (generation === this.generation) this.remember(url, result);
       return { ...result };
     });
-    this.queue = task.catch(() => {});
-    try { return await task; }
-    finally { this.pending--; }
+
   }
 
-  private async request(url: string): Promise<HttpResult> {
+  private async request(url: string, signal: AbortSignal): Promise<HttpResult> {
     const endpoint = validateHtmlSolverUrl(this.config.htmlSolverUrl!);
     const controller = new AbortController();
+    checkCancelled(signal);
+    const abort = () => { controller.abort(signal.reason); void reader?.cancel().catch(() => {}); };
+    signal.addEventListener('abort', abort, { once: true });
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     // JSON escaping can expand one source byte sixfold. Cookies/metadata have a
@@ -67,9 +66,12 @@ export class HtmlSolverClient {
         method: 'POST', redirect: 'error', credentials: 'omit', signal: controller.signal,
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         // No session ID: the helper owns and destroys a temporary browser in
-        // its finally block, including failed solves. No orphaned MCP sessions.
-        body: JSON.stringify({ cmd: 'request.get', url, maxTimeout: this.config.htmlSolverTimeoutMs }),
+        // its finally block, including failed solves. request.get has no remote
+        // cancellation command: abort local I/O and bound helper-owned work by
+        // the remaining queue/tool budget; never claim instant remote teardown.
+        body: JSON.stringify({ cmd: 'request.get', url, maxTimeout: remainingBudget(signal, this.config.htmlSolverTimeoutMs) }),
       });
+      if (controller.signal.aborted) { void response.body?.cancel().catch(() => {}); checkCancelled(signal); throw new ForumError('HTML_SOLVER_TIMEOUT', 'The unattended HTML read exceeded its deadline.'); }
       // A reachable helper returns supported solve errors as HTTP 4xx/5xx JSON.
       // Never interpret redirects or an HTTP error carrying success as evidence.
       if ((!response.ok && (response.status < 400 || response.status > 599)) || !/^application\/json\b/i.test(response.headers.get('content-type') ?? '') || !response.body) {
@@ -139,12 +141,14 @@ export class HtmlSolverClient {
         reject(new ForumError('HTML_SOLVER_TIMEOUT', 'The unattended HTML read exceeded its deadline.'));
       }, this.config.htmlSolverTimeoutMs + 5000);
     });
-    try { return await Promise.race([operation, timeout]); }
+    try { return await interruptible(Promise.race([operation, timeout]), signal); }
     catch (error) {
+      checkCancelled(signal);
       if (error instanceof ForumError) throw error;
       throw new ForumError('HTML_SOLVER_UNAVAILABLE', 'The local HTML solver is unavailable. Start the configured helper and retry.');
     } finally {
       if (timer) clearTimeout(timer);
+      signal.removeEventListener('abort', abort);
       try { reader?.releaseLock(); } catch { /* A cancelled read may still be settling. */ }
     }
   }
@@ -165,6 +169,6 @@ export class HtmlSolverClient {
   }
 
   clearCache(): void { this.generation++; this.cache.clear(); this.cacheBytes = 0; }
-  status() { return { configured: !!this.config.htmlSolverUrl, backend: 'flaresolverr', temporaryBrowserPerRead: true, pendingReads: this.pending, requests: this.requests, cacheEntries: this.cache.size, cacheBytes: this.cacheBytes, timeoutMs: this.config.htmlSolverTimeoutMs }; }
-  async close(): Promise<void> { this.closed = true; await this.queue; this.clearCache(); }
+  status() { return { configured: !!this.config.htmlSolverUrl, backend: 'flaresolverr', temporaryBrowserPerRead: true, pendingReads: this.reads.size, requests: this.requests, cacheEntries: this.cache.size, cacheBytes: this.cacheBytes, timeoutMs: this.config.htmlSolverTimeoutMs }; }
+  async close(): Promise<void> { this.closed = true; await this.reads.settled(); this.clearCache(); }
 }

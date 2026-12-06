@@ -1,3 +1,4 @@
+import { CancellableReads, checkCancelled, interruptible, pause, TOOL_DEADLINE_MS } from './cancellation.js';
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { chmod, lstat, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
@@ -78,15 +79,19 @@ export function browserEndpoint(text: string): string | null {
 }
 
 /** Resolve explicit HTTP CDP discovery without trusting its advertised remote address. */
-export async function resolveCdpEndpoint(input: string, timeoutMs: number, fetchImpl: typeof fetch = fetch): Promise<string> {
+export async function resolveCdpEndpoint(input: string, timeoutMs: number, fetchImpl: typeof fetch = fetch, signal?: AbortSignal): Promise<string> {
   const endpoint = validateCdpEndpoint(input);
   if (endpoint.transport === 'ws') return input;
   const controller = new AbortController();
+  const cancel = () => { controller.abort(signal?.reason); void reader?.cancel().catch(() => {}); };
+  signal?.addEventListener('abort', cancel, { once: true });
+  checkCancelled(signal);
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const failure = () => new ForumError('BROWSER_NOT_ATTACHABLE', 'The explicit loopback debugging endpoint did not provide a bounded same-port local browser websocket. Start the selected browser with loopback remote debugging and retry.');
   const operation = (async () => {
     const response = await fetchImpl(input.replace(/\/$/, '') + '/json/version', { method: 'GET', redirect: 'error', credentials: 'omit', signal: controller.signal, headers: { Accept: 'application/json' } });
+    if (controller.signal.aborted) { void response.body?.cancel().catch(() => {}); checkCancelled(signal); throw failure(); }
     const declared = Number(response.headers.get('content-length'));
     if (!response.ok || !/^application\/json\b/i.test(response.headers.get('content-type') ?? '') || !response.body || Number.isFinite(declared) && declared > 65_536) { void response.body?.cancel().catch(() => {}); throw failure(); }
     reader = response.body.getReader();
@@ -112,9 +117,9 @@ export async function resolveCdpEndpoint(input: string, timeoutMs: number, fetch
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => { controller.abort(); void reader?.cancel().catch(() => {}); reject(failure()); }, Math.min(Math.max(1, timeoutMs), 5000));
   });
-  try { return await Promise.race([operation, timeout]); }
-  catch { throw failure(); }
-  finally { if (timer) clearTimeout(timer); try { reader?.releaseLock(); } catch { /* A cancelled read may still be completing. */ } }
+  try { return await interruptible(Promise.race([operation, timeout]), signal); }
+  catch { checkCancelled(signal); throw failure(); }
+  finally { signal?.removeEventListener('abort', cancel); if (timer) clearTimeout(timer); try { reader?.releaseLock(); } catch { /* A cancelled read may still be completing. */ } }
 }
 
 export function browserRetryAfter(header: string | undefined, now = Date.now()): number {
@@ -162,8 +167,8 @@ export class BrowserSession {
   private page?: Page;
   private child?: ChildProcess;
   private lockToken?: string;
-  private queue: Promise<unknown> = Promise.resolve();
   private pending = 0;
+  private reads = new CancellableReads<unknown>(MAX_PENDING, true, 'TIMEOUT', true);
   private closing = false;
   private reused = false;
   private actualHeadless: boolean;
@@ -177,6 +182,7 @@ export class BrowserSession {
   private lastStarted = 0;
   private cooldownUntil = 0;
   private blockedNavigation = false;
+  private navigationGeneration = 0;
   private cache = new Map<string, Cached>();
   private cacheBytes = 0;
   private cacheGeneration = 0;
@@ -227,11 +233,12 @@ export class BrowserSession {
     } catch { /* Never delete a lock whose ownership cannot be verified. */ }
   }
 
-  private async connect(): Promise<Browser | undefined> {
+  private async connect(signal?: AbortSignal): Promise<Browser | undefined> {
     try {
+      checkCancelled(signal);
       if (this.config.cdpEndpoint) {
-        const endpoint = await resolveCdpEndpoint(this.config.cdpEndpoint, this.config.browserStartTimeoutMs, this.dependencies.fetch);
-        const browser = await (this.dependencies.connect ? this.dependencies.connect(endpoint) : chromium.connectOverCDP(endpoint, { timeout: 1500 }));
+        const endpoint = await resolveCdpEndpoint(this.config.cdpEndpoint, this.config.browserStartTimeoutMs, this.dependencies.fetch, signal);
+        const browser = await interruptible((this.dependencies.connect ? this.dependencies.connect(endpoint) : chromium.connectOverCDP(endpoint, { timeout: 1500 })).then(async browser => { if (signal?.aborted) { await browser.close(); checkCancelled(signal); } return browser; }), signal);
         this.browserId = createHash('sha256').update(endpoint).digest('hex');
         return browser;
       }
@@ -240,13 +247,14 @@ export class BrowserSession {
       if (!info.isFile() || info.isSymbolicLink() || info.size > 1024) return;
       const endpoint = browserEndpoint(await readFile(file, 'utf8'));
       if (!endpoint) return;
-      const browser = await (this.dependencies.connect ? this.dependencies.connect(endpoint) : chromium.connectOverCDP(endpoint, { timeout: 1500 }));
+      const browser = await interruptible((this.dependencies.connect ? this.dependencies.connect(endpoint) : chromium.connectOverCDP(endpoint, { timeout: 1500 })).then(async browser => { if (signal?.aborted) { await browser.close(); checkCancelled(signal); } return browser; }), signal);
       this.browserId = createHash('sha256').update(endpoint).digest('hex');
       return browser;
-    } catch { return; }
+    } catch { checkCancelled(signal); return; }
   }
 
-  private async start(): Promise<Page> {
+  private async start(signal?: AbortSignal): Promise<Page> {
+    checkCancelled(signal);
     if (this.closing) throw new ForumError('SESSION_CLOSED', 'The browser session is shutting down.');
     const reuseContext = !!this.context && (this.browser?.isConnected() ?? this.config.browserEngine === 'camoufox');
     if (reuseContext && this.page && !this.page.isClosed()) return this.page;
@@ -259,17 +267,20 @@ export class BrowserSession {
     } else if (this.browser || this.context || this.page) await this.detach(false);
     await this.lock();
     try {
+      checkCancelled(signal);
       if (!reuseContext) {
       if (this.config.browserEngine === 'camoufox') {
-        this.context = await launchCamoufox(this.config);
+        this.context = await launchCamoufox(this.config, signal);
+        checkCancelled(signal);
         this.browser = this.context.browser() ?? undefined;
         this.actualHeadless = this.config.headless;
         this.reused = false;
       } else {
-      this.browser = await this.connect();
+      this.browser = await this.connect(signal);
       this.reused = !!this.browser;
       if (!this.browser && this.attached) throw new ForumError('BROWSER_NOT_ATTACHABLE', 'The explicitly selected Chrome/Thorium attachment does not expose a working loopback browser debugging endpoint. Start that browser yourself with remote debugging enabled. It is never launched or modified automatically.');
       if (!this.browser) {
+        checkCancelled(signal);
         const executable = this.dependencies.locateExecutable?.() ?? findChrome(this.config);
         await unlink(path.join(this.profile, 'DevToolsActivePort')).catch(() => {});
         const args = [`--user-data-dir=${this.profile}`, '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--no-first-run', '--no-default-browser-check', ...(this.config.headless ? ['--headless=new'] : []), 'about:blank'];
@@ -280,9 +291,9 @@ export class BrowserSession {
         const deadline = Date.now() + this.config.browserStartTimeoutMs;
         while (Date.now() < deadline && !this.closing) {
           if (launchError || this.child.exitCode !== null) throw new ForumError('BROWSER_START_FAILED', 'The installed browser exited before opening its local debugging endpoint.');
-          this.browser = await this.connect();
+          this.browser = await this.connect(signal);
           if (this.browser) break;
-          await delay(150);
+          await pause(150, signal);
         }
       }
       if (!this.browser) throw new ForumError('BROWSER_START_FAILED', 'The dedicated browser did not expose its loopback debugging endpoint in time. Check the browser installation and whether its profile is already open.');
@@ -290,16 +301,18 @@ export class BrowserSession {
       if (!this.context) throw new ForumError('BROWSER_START_FAILED', 'The browser did not expose its dedicated persistent context.');
       // Report actual mode on reuse. A headless browser is not silently replaced with a visible one.
       try {
-        const session = await this.browser.newBrowserCDPSession();
-        const version = await session.send('Browser.getVersion');
+        const session = await interruptible(this.browser.newBrowserCDPSession().then(async session => { if (signal?.aborted) { await session.detach().catch(() => {}); checkCancelled(signal); } return session; }), signal);
+        const version = await interruptible(session.send('Browser.getVersion'), signal, () => { void session.detach().catch(() => {}); });
         this.actualHeadless = /HeadlessChrome/i.test(version.userAgent);
         await session.detach();
-      } catch { this.actualHeadless = this.config.headless; }
+      } catch { checkCancelled(signal); this.actualHeadless = this.config.headless; }
       if (!this.attached && !this.config.headless && this.actualHeadless) throw new ForumError('BROWSER_MODE_MISMATCH', 'The dedicated profile is already running headless. Close that dedicated session with close_session or the close-session command before starting visible auth.');
       }
       }
       if (!this.context) throw new ForumError('BROWSER_START_FAILED', 'The engine did not expose its dedicated browser context.');
-      this.page = await this.selectPage(this.context);
+      checkCancelled(signal);
+      this.page = await this.selectPage(this.context, signal);
+      checkCancelled(signal);
       const connectedPage = this.page;
       this.page.setDefaultTimeout(this.config.timeoutMs);
       this.navigationListener = response => {
@@ -323,49 +336,50 @@ export class BrowserSession {
       if (!reuseContext && this.reused) await this.restoreCheckpoint(this.page);
       return this.page;
     } catch (error) {
-      await this.detach(!this.reused && !this.config.keepBrowserAlive);
+      await this.detach(!this.reused && (!!signal?.aborted || !this.config.keepBrowserAlive));
       await this.unlock();
       if (error instanceof ForumError) throw error;
       throw new ForumError('BROWSER_START_FAILED', 'The dedicated browser could not be initialized. Check the installation and profile permissions.');
     }
   }
 
-  private async selectPage(context: BrowserContext): Promise<Page> {
+  private async selectPage(context: BrowserContext, signal?: AbortSignal): Promise<Page> {
     const candidates = context.pages().filter(page => !page.isClosed() && safeDocumentUrl(page.url())).slice(0, MAX_TAB_CANDIDATES);
     for (const page of candidates) {
       try {
-        const html = await this.observe(() => page.content());
+        const html = await this.observe(() => page.content(), METADATA_TIMEOUT_MS, signal);
         if (html === undefined || Buffer.byteLength(html, 'utf8') > this.config.maxResponseBytes) continue;
-        const timing = await this.navigationTiming(page);
+        const timing = await this.navigationTiming(page, signal);
         if (browserAccess(html, timing?.status ?? 0) === 'ready') return page;
-      } catch { /* A changing/closing tab does not prevent reuse of another forum tab. */ }
+      } catch { checkCancelled(signal); /* A changing tab does not prevent reuse of another tab. */ }
     }
+    checkCancelled(signal);
     return candidates.find(page => !page.isClosed())
       ?? (!this.attached ? context.pages().find(page => !page.isClosed() && page.url() === 'about:blank') : undefined)
-      ?? context.newPage();
+      ?? interruptible(context.newPage().then(async page => { if (signal?.aborted) { await page.close().catch(() => {}); checkCancelled(signal); } return page; }), signal);
   }
 
-  private async observe<T>(operation: () => Promise<T>, timeoutMs = METADATA_TIMEOUT_MS): Promise<T | undefined> {
+  private async observe<T>(operation: () => Promise<T>, timeoutMs = METADATA_TIMEOUT_MS, signal?: AbortSignal): Promise<T | undefined> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      return await Promise.race([operation(), new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), timeoutMs); })]);
-    } catch { return; }
+      return await interruptible(Promise.race([operation(), new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), timeoutMs); })]), signal);
+    } catch { checkCancelled(signal); return; }
     finally { if (timer !== undefined) clearTimeout(timer); }
   }
 
-  private async navigationTiming(page: Page): Promise<{ origin: number; status: number } | undefined> {
-    const timing = await this.observe(() => page.evaluate(() => ({ origin: performance.timeOrigin, status: (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.responseStatus ?? 0 })));
+  private async navigationTiming(page: Page, signal?: AbortSignal): Promise<{ origin: number; status: number } | undefined> {
+    const timing = await this.observe(() => page.evaluate(() => ({ origin: performance.timeOrigin, status: (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.responseStatus ?? 0 })), METADATA_TIMEOUT_MS, signal);
     if (!timing || !Number.isFinite(timing.origin) || timing.origin <= 0 || timing.origin > Date.now()) return;
     return { origin: timing.origin, status: Number.isInteger(timing.status) && timing.status >= 100 && timing.status <= 599 ? timing.status : 0 };
   }
 
-  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
+  private enqueue<T>(operation: (signal: AbortSignal) => Promise<T>, signal?: AbortSignal, key: string = randomUUID()): Promise<T> {
     if (this.closing) return Promise.reject(new ForumError('SESSION_CLOSED', 'The browser session is shutting down.'));
-    if (this.pending >= MAX_PENDING) return Promise.reject(new ForumError('CLIENT_BUSY', 'Too many browser reads are pending. Wait for the existing reads to finish.', { maxPendingRequests: MAX_PENDING }));
     this.pending++;
-    const run = async () => { try { return await operation(); } finally { await this.saveCheckpoint(); } };
-    const task = this.queue.then(run, run);
-    this.queue = task.catch(() => {});
+    const task = this.reads.get(key, signal, TOOL_DEADLINE_MS, async signal => {
+      try { return await operation(signal); }
+      finally { if (!signal.aborted) await this.saveCheckpoint(); }
+    }) as Promise<T>;
     return task.finally(() => { this.pending--; });
   }
 
@@ -413,18 +427,19 @@ export class BrowserSession {
     } catch { /* Timing metadata is optional; the live browser remains authoritative. */ }
   }
 
-  private async pace(): Promise<void> {
+  private async pace(signal?: AbortSignal): Promise<void> {
     if (this.cooldownUntil > Date.now()) throw new ForumError('RATE_LIMITED', 'The browser session is waiting for the forum Retry-After cooldown.', { retryAfterMs: this.cooldownUntil - Date.now() });
     const waitMs = Math.max(0, this.lastStarted + this.config.requestIntervalMs - Date.now());
-    if (waitMs) await delay(waitMs);
+    if (waitMs) await pause(waitMs, signal);
+    checkCancelled(signal);
     this.lastStarted = Date.now();
   }
 
-  private async snapshot(page: Page): Promise<Snapshot> {
+  private async snapshot(page: Page, signal?: AbortSignal): Promise<Snapshot> {
     const sourceUrl = safeDocumentUrl(page.url());
     if (!sourceUrl) throw new ForumError('UNSAFE_REDIRECT', 'The browser document is outside the supported public forum read routes.');
     let html: string;
-    const content = await this.observe(() => page.content(), this.config.timeoutMs);
+    const content = await this.observe(() => page.content(), this.config.timeoutMs, signal);
     if (content === undefined) throw new ForumError('NAVIGATION_IN_PROGRESS', 'The browser document is changing or not responding. Retry after the normal page navigation settles.');
     html = content;
     if (Buffer.byteLength(html, 'utf8') > this.config.maxResponseBytes) throw new ForumError('RESPONSE_TOO_LARGE', 'The rendered forum document exceeds the configured byte limit.', { maxResponseBytes: this.config.maxResponseBytes });
@@ -432,7 +447,7 @@ export class BrowserSession {
     if (!fetchedAt || this.lastResponseUrl !== sourceUrl) {
       let origin = 0;
       try {
-        const navigation = await this.navigationTiming(page);
+        const navigation = await this.navigationTiming(page, signal);
         origin = navigation?.origin ?? 0;
         if (!this.lastStatus && navigation?.status) {
           this.lastStatus = navigation.status;
@@ -446,12 +461,12 @@ export class BrowserSession {
     return { html, sourceUrl, fetchedAt, cacheHit: false, encoding: 'utf-8', transport: 'existing_document', httpStatus: this.lastStatus || null, httpStatusSource: this.lastStatusSource, access: browserAccess(html, this.lastStatus, this.lastChallenge) };
   }
 
-  private async inspect(page: Page): Promise<Snapshot> {
-    let snapshot = await this.snapshot(page);
+  private async inspect(page: Page, signal?: AbortSignal): Promise<Snapshot> {
+    let snapshot = await this.snapshot(page, signal);
     const deadline = Date.now() + this.config.challengeWaitMs;
     while (snapshot.access === 'challenge' && Date.now() < deadline && !page.isClosed() && !this.closing) {
-      await delay(Math.min(500, Math.max(1, deadline - Date.now())));
-      snapshot = await this.snapshot(page);
+      await pause(Math.min(500, Math.max(1, deadline - Date.now())), signal);
+      snapshot = await this.snapshot(page, signal);
     }
     return snapshot;
   }
@@ -476,8 +491,18 @@ export class BrowserSession {
     return result;
   }
 
-  private async navigate(page: Page, url: string): Promise<BrowserResult> {
-    await this.pace();
+  private async stopLoading(page: Page, generation: number): Promise<void> {
+    try {
+      if (this.config.browserEngine === 'chromium') {
+        const session = await page.context().newCDPSession(page);
+        try { if (this.navigationGeneration === generation) await session.send('Page.stopLoading'); } finally { await session.detach(); }
+      } else if (this.navigationGeneration === generation) await page.evaluate(() => window.stop());
+    } catch { /* A closed or detached tab has no active load to stop. */ }
+  }
+
+  private async navigate(page: Page, url: string, signal?: AbortSignal): Promise<BrowserResult> {
+    const generation = ++this.navigationGeneration;
+    await this.pace(signal);
     this.requestedUrl = url;
     this.blockedNavigation = false;
     let response: BrowserResponse | null;
@@ -492,19 +517,25 @@ export class BrowserSession {
     };
     this.routeListener = guard;
     try {
-      await page.route('**/*', guard);
+      checkCancelled(signal);
+      await interruptible(page.route('**/*', guard), signal);
       this.activity.navigations++;
-      response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: this.config.timeoutMs });
+      response = await interruptible(page.goto(url, { waitUntil: 'domcontentloaded', timeout: this.config.timeoutMs }), signal, () => {
+        // Stop just this tab's load; never close an explicitly attached browser.
+        void this.stopLoading(page, generation);
+      });
+      checkCancelled(signal);
     }
     catch {
+      checkCancelled(signal);
       if (this.blockedNavigation) throw new ForumError('UNSAFE_REDIRECT', 'The forum attempted an unsupported top-level browser navigation.');
       // Retain normal challenge state, including a navigation that timed out during verification.
-      const snapshot = await this.snapshot(page).catch(() => undefined);
+      const snapshot = await this.snapshot(page, signal).catch(() => undefined);
       if (snapshot?.access === 'challenge') return this.readable(snapshot);
       throw new ForumError('NAVIGATION_FAILED', 'The browser could not complete the public forum navigation within the configured timeout.');
     }
     finally {
-      await page.unroute('**/*', guard).catch(() => {});
+      await this.observe(() => page.unroute('**/*', guard)).catch(() => {});
       this.routeListener = undefined;
     }
     if (this.blockedNavigation) throw new ForumError('UNSAFE_REDIRECT', 'The forum attempted an unsupported top-level browser navigation.');
@@ -515,7 +546,7 @@ export class BrowserSession {
     // replaying goto's older response would resurrect that resolved challenge.
     const contentType = response?.headers()['content-type'] ?? '';
     if (response?.ok() && /^(?:application\/(?:rss\+xml|atom\+xml|xml)|text\/xml)\b/i.test(contentType)) {
-      const bytes = await response.body();
+      const bytes = await interruptible(response.body(), signal, () => { void this.stopLoading(page, generation); });
       if (bytes.byteLength > this.config.maxResponseBytes) throw new ForumError('RESPONSE_TOO_LARGE', 'The RSS/XML response exceeds the configured byte limit.', { maxResponseBytes: this.config.maxResponseBytes });
       const encoding = /charset\s*=\s*["']?([^\s;"']+)/i.exec(contentType)?.[1] ?? /encoding\s*=\s*["']([^"']+)/i.exec(bytes.subarray(0, 512).toString('ascii'))?.[1] ?? 'utf-8';
       let html: string;
@@ -524,7 +555,7 @@ export class BrowserSession {
       this.pendingChallenge = undefined;
       return { html, sourceUrl: finalUrl, fetchedAt: this.lastFetchedAt ?? new Date().toISOString(), cacheHit: false, encoding, transport: 'browser_navigation', httpStatus: this.lastStatus || null, httpStatusSource: this.lastStatusSource };
     }
-    return { ...this.readable(await this.inspect(page)), transport: 'browser_navigation' };
+    return { ...this.readable(await this.inspect(page, signal)), transport: 'browser_navigation' };
   }
 
   private remember(key: string, result: BrowserResult): void {
@@ -542,14 +573,14 @@ export class BrowserSession {
     }
   }
 
-  private async document(page: Page, url: string, fresh: boolean): Promise<BrowserResult> {
+  private async document(page: Page, url: string, fresh: boolean, signal?: AbortSignal): Promise<BrowserResult> {
     const currentUrl = safeDocumentUrl(page.url());
-    let current = currentUrl ? await this.snapshot(page) : undefined;
+    let current = currentUrl ? await this.snapshot(page, signal) : undefined;
     const resumingChallenge = !!this.pendingChallenge || current?.access === 'challenge';
     // A different queued tool must never navigate away from verification.
     if (current?.access === 'challenge') {
       this.pendingChallenge ??= this.requestedUrl ?? current.sourceUrl;
-      current = await this.inspect(page);
+      current = await this.inspect(page, signal);
       if (current.access !== 'ready') return this.readable(current, url);
     }
     if (current && current.sourceUrl === url && (resumingChallenge || !fresh && this.config.cacheTtlMs > 0 && Date.now() - Date.parse(current.fetchedAt) <= this.config.cacheTtlMs)) {
@@ -558,9 +589,10 @@ export class BrowserSession {
     }
     if (current?.access === 'ready') this.pendingChallenge = undefined;
     if (this.config.browserFetch && current?.access === 'ready') {
-      await this.pace();
+      await this.pace(signal);
       this.activity.browserFetches++;
-      const fetched = await readInBrowser(page, url, this.config.timeoutMs, fresh, this.config.maxResponseBytes);
+      const fetched = await readInBrowser(page, url, this.config.timeoutMs, fresh, this.config.maxResponseBytes, signal);
+      checkCancelled(signal);
       if (fetched.ok) {
         if (fetched.status === 429 || fetched.status === 503 && fetched.retryAfter) this.cooldownUntil = Math.max(this.cooldownUntil, Date.now() + browserRetryAfter(fetched.retryAfter));
         const access = browserAccess(fetched.html, fetched.status, fetched.cloudflareChallenge);
@@ -570,39 +602,40 @@ export class BrowserSession {
       else if (fetched.reason === 'timeout') throw new ForumError('TIMEOUT', 'The same-origin browser read did not finish within the configured timeout.');
       else if (fetched.reason === 'invalid_encoding') throw new ForumError('INVALID_ENCODING', 'The same-origin browser response has an unsupported or malformed encoding.');
     }
-    return this.navigate(page, url);
+    return this.navigate(page, url, signal);
   }
 
-  read(input: string, options: { fresh?: boolean } = {}): Promise<BrowserResult> {
+  read(input: string, options: { fresh?: boolean; signal?: AbortSignal } = {}): Promise<BrowserResult> {
     const url = publicReadUrl(input).href;
     const generation = this.cacheGeneration;
-    return this.enqueue(async () => {
+    return this.enqueue(async signal => {
       const cached = this.cache.get(url);
       if (!options.fresh && cached && cached.expiresAt > Date.now()) { this.activity.cacheHits++; return { ...cached.result, cacheHit: true }; }
-      const page = await this.start();
-      const result = await this.document(page, url, options.fresh ?? false);
+      const page = await this.start(signal);
+      const result = await this.document(page, url, options.fresh ?? false, signal);
+      checkCancelled(signal);
       if (generation === this.cacheGeneration) this.remember(url, result);
       return { ...result };
-    });
+    }, options.signal);
   }
 
-  openSession(): Promise<SessionStatus> {
-    return this.enqueue(async () => {
-      const page = await this.start();
+  openSession(signal?: AbortSignal): Promise<SessionStatus> {
+    return this.enqueue(async signal => {
+      const page = await this.start(signal);
       if (!safeDocumentUrl(page.url())) {
-        try { await this.navigate(page, HOME); }
+        try { await this.navigate(page, HOME, signal); }
         catch (error) { if (!(error instanceof ForumError) || !['CHALLENGE_REQUIRED', 'LOGIN_REQUIRED', 'RATE_LIMITED', 'PAGE_UNAVAILABLE'].includes(error.code)) throw error; }
       }
-      return this.statusInPage(page);
-    });
+      return this.statusInPage(page, signal);
+    }, signal);
   }
 
   private baseStatus(): Omit<SessionStatus, 'state' | 'authenticated' | 'authenticationEvidence'> {
     return { headless: this.actualHeadless, browserOwnership: this.attached ? 'attached' : 'managed', browserEngine: this.config.browserEngine, reusedBrowser: this.reused, persistentProfile: true, profileDataExcludedFromResults: true, keepBrowserAlive: this.attached || this.config.keepBrowserAlive, retryAfterMs: Math.max(0, this.cooldownUntil - Date.now()), pendingReads: this.pending, cacheEntries: this.cache.size, cacheBytes: this.cacheBytes, httpStatus: this.lastStatus || null, httpStatusSource: this.lastStatusSource, activity: { ...this.activity }, challengeScope: 'session', navigationInterception: 'mcp_navigation_only', checkpointRestored: this.checkpointRestored };
   }
 
-  private async statusInPage(page: Page): Promise<SessionStatus> {
-    const snapshot = await this.snapshot(page);
+  private async statusInPage(page: Page, signal?: AbortSignal): Promise<SessionStatus> {
+    const snapshot = await this.snapshot(page, signal);
     const $ = load(snapshot.html);
     // Post bodies can contain copied login/logout links; only navigation chrome is evidence.
     const controls = $('#top_info,#upper_section,#user_area,#header,.welcome,nav,header');
@@ -614,10 +647,13 @@ export class BrowserSession {
     };
   }
 
-  status(): Promise<SessionStatus> {
-    return this.queue.then(() => this.page && !this.page.isClosed() && this.context && (this.browser?.isConnected() ?? this.config.browserEngine === 'camoufox')
-      ? this.statusInPage(this.page)
-      : { ...this.baseStatus(), state: 'not_started' as const, authenticated: null, authenticationEvidence: 'unknown' as const });
+  status(signal?: AbortSignal): Promise<SessionStatus> {
+    return this.enqueue(async signal => {
+      const status = this.page && !this.page.isClosed() && this.context && (this.browser?.isConnected() ?? this.config.browserEngine === 'camoufox')
+        ? await this.statusInPage(this.page, signal)
+        : { ...this.baseStatus(), state: 'not_started' as const, authenticated: null, authenticationEvidence: 'unknown' as const };
+      return { ...status, pendingReads: Math.max(0, this.pending - 1) };
+    }, signal);
   }
 
   cacheStats() { return { entries: this.cache.size, bytes: this.cacheBytes, maxBytes: MAX_CACHE_BYTES, ttlMs: this.config.cacheTtlMs }; }
@@ -663,21 +699,21 @@ export class BrowserSession {
     return closed;
   }
 
-  closeSession(): Promise<{ closed: boolean; detached: boolean; profileRetained: true }> {
-    return this.enqueue(async () => {
+  closeSession(signal?: AbortSignal): Promise<{ closed: boolean; detached: boolean; profileRetained: true }> {
+    return this.enqueue(async signal => {
       await this.lock();
       try {
-        if (this.config.browserEngine === 'chromium' && !this.browser?.isConnected()) this.browser = await this.connect();
+        if (this.config.browserEngine === 'chromium' && !this.browser?.isConnected()) this.browser = await this.connect(signal);
         const detached = !!this.context || !!this.browser?.isConnected();
         const closed = await this.detach(true);
         return { closed, detached, profileRetained: true as const };
       } finally { await this.unlock(); }
-    });
+    }, signal);
   }
 
   async close(): Promise<void> {
     this.closing = true;
-    await this.queue.catch(() => {});
+    await this.reads.settled();
     try { await this.saveCheckpoint(); await this.detach(!this.config.keepBrowserAlive); }
     finally { await this.unlock(); }
   }

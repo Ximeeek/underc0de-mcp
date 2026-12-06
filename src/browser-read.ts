@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { checkCancelled, interruptible } from './cancellation.js';
 import type { Page } from 'playwright-core';
 import { ForumError } from './errors.js';
 import { publicReadUrl } from './http.js';
@@ -15,7 +17,9 @@ export type BrowserReadResult = {
 } | { ok: false; reason: 'different_origin' | 'network_error' | 'not_html' | 'too_large' | 'timeout' | 'invalid_encoding' | 'unsafe_redirect' };
 
 /** An allowlisted GET in the current origin; all cookies remain inside the browser. */
-export async function readInBrowser(page: Page, input: string, timeoutMs: number, _fresh: boolean, maxBytes: number): Promise<BrowserReadResult> {
+export async function readInBrowser(page: Page, input: string, timeoutMs: number, _fresh: boolean, maxBytes: number, signal?: AbortSignal): Promise<BrowserReadResult> {
+  checkCancelled(signal);
+  const requestKey = randomUUID();
   let target: string;
   if (input.startsWith('/')) target = publicReadUrl(input).href;
   else {
@@ -29,11 +33,14 @@ export async function readInBrowser(page: Page, input: string, timeoutMs: number
   catch { return { ok: false, reason: 'different_origin' }; }
   let result: BrowserReadResult;
   try {
-    result = await page.evaluate(async ({ target, timeout, maxBytes }) => {
+    result = await interruptible(page.evaluate(async ({ target, timeout, maxBytes, requestKey }) => {
       if (location.origin !== new URL(target).origin) return { ok: false as const, reason: 'different_origin' as const };
       const controller = new AbortController();
+      const requests = ((globalThis as typeof globalThis & { __underc0deReads?: Map<string, AbortController> }).__underc0deReads ??= new Map());
+      requests.set(requestKey, controller);
       let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      controller.signal.addEventListener('abort', () => { void reader?.cancel().catch(() => {}); }, { once: true });
       // Keep this callback self-contained when serialized by Playwright, including under tsx.
       const timedOut = new Promise<{ ok: false; reason: 'timeout' }>(resolve => {
         timer = setTimeout(() => { controller.abort(); void reader?.cancel().catch(() => {}); resolve({ ok: false, reason: 'timeout' }); }, timeout);
@@ -46,6 +53,7 @@ export async function readInBrowser(page: Page, input: string, timeoutMs: number
             cache: 'no-cache', signal: controller.signal,
             headers: { Accept: 'text/html,application/xhtml+xml,application/rss+xml,application/xml;q=0.9' },
           });
+          if (controller.signal.aborted) { void response.body?.cancel().catch(() => {}); return { ok: false as const, reason: 'timeout' as const }; }
           if (response.redirected || response.type === 'opaqueredirect' || response.url !== target) { void response.body?.cancel().catch(() => {}); return { ok: false as const, reason: 'unsafe_redirect' as const }; }
           const contentType = response.headers.get('content-type') ?? '';
           if (!/^(?:text\/(?:html|xml)|application\/(?:xhtml\+xml|rss\+xml|atom\+xml|xml))\b/i.test(contentType) || !response.body) { void response.body?.cancel().catch(() => {}); return { ok: false as const, reason: 'not_html' as const }; }
@@ -79,9 +87,14 @@ export async function readInBrowser(page: Page, input: string, timeoutMs: number
         finally { try { reader?.releaseLock(); } catch { /* A timed-out read may still be cancelling. */ } }
       })();
       try { return await Promise.race([operation, timedOut]); }
-      finally { if (timer !== undefined) clearTimeout(timer); }
-    }, { target, timeout: timeoutMs, maxBytes });
-  } catch { return { ok: false, reason: 'network_error' }; }
+      finally { if (timer !== undefined) clearTimeout(timer); requests.delete(requestKey); }
+    }, { target, timeout: timeoutMs, maxBytes, requestKey }), signal, () => {
+      void page.evaluate(key => {
+        const requests = (globalThis as typeof globalThis & { __underc0deReads?: Map<string, AbortController> }).__underc0deReads;
+        requests?.get(key)?.abort(); requests?.delete(key);
+      }, requestKey).catch(() => {});
+    });
+  } catch { checkCancelled(signal); return { ok: false, reason: 'network_error' }; }
   if (!result || typeof result !== 'object' || typeof result.ok !== 'boolean') return { ok: false, reason: 'network_error' };
   if (result.ok) {
     if (typeof result.html !== 'string' || result.html.length > maxBytes || !Number.isInteger(result.status) || result.status < 100 || result.status > 599 || typeof result.url !== 'string') return { ok: false, reason: 'network_error' };

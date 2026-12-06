@@ -1,3 +1,4 @@
+import { checkCancelled, interruptible } from './cancellation.js';
 import { createRequire } from 'node:module';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -31,7 +32,8 @@ async function requirePreparedModel(entryPoint: string): Promise<void> {
 }
 
 /** Explicitly prepared binary/model; no cookies export or personal-profile transfer. */
-export async function launchCamoufox(config: Config): Promise<BrowserContext> {
+export async function launchCamoufox(config: Config, signal?: AbortSignal): Promise<BrowserContext> {
+  checkCancelled(signal);
   const { entryPoint } = camoufoxRuntime(config);
   if (!config.camoufoxExecutable || !(await stat(config.camoufoxExecutable).catch(() => undefined))?.isFile()) {
     throw new ForumError('BROWSER_EXECUTABLE_MISSING', 'Install the optional Camoufox browser outside MCP and set UNDERC0DE_CAMOUFOX_EXECUTABLE to its executable.');
@@ -40,7 +42,8 @@ export async function launchCamoufox(config: Config): Promise<BrowserContext> {
   if (typeof runtime.Camoufox !== 'function') throw new ForumError('BROWSER_RUNTIME_INVALID', 'The selected runtime does not export the Camoufox launcher.');
   await requirePreparedModel(entryPoint);
   if (!runtime.DefaultAddons || typeof runtime.DefaultAddons !== 'object') throw new ForumError('BROWSER_RUNTIME_INVALID', 'The optional runtime does not expose its documented addon configuration.');
-  const context: unknown = await runtime.Camoufox({
+  checkCancelled(signal);
+  const context: unknown = await interruptible(Promise.resolve(runtime.Camoufox({
     executable_path: config.camoufoxExecutable,
     persistent_context: true,
     user_data_dir: path.join(config.dataDir, 'camoufox-profile'),
@@ -51,7 +54,10 @@ export async function launchCamoufox(config: Config): Promise<BrowserContext> {
     addons: [],
     exclude_addons: Object.keys(runtime.DefaultAddons),
     timeout: config.browserStartTimeoutMs,
-  });
+  })).then(async (context: unknown) => {
+    if (signal?.aborted) { if (context && typeof (context as BrowserContext).close === 'function') await (context as BrowserContext).close().catch(() => {}); checkCancelled(signal); }
+    return context;
+  }), signal);
   if (!context || typeof (context as BrowserContext).pages !== 'function' || typeof (context as BrowserContext).close !== 'function') {
     // An invalid runtime may still have returned a closable context.
     if (context && typeof (context as BrowserContext).close === 'function') await (context as BrowserContext).close().catch(() => {});

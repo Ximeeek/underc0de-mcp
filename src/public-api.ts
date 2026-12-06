@@ -1,4 +1,4 @@
-import { setTimeout as delay } from 'node:timers/promises';
+import { CancellableReads, checkCancelled, interruptible, pause, TOOL_DEADLINE_MS } from './cancellation.js';
 import { load } from 'cheerio';
 import type { Config } from './config.js';
 import { ForumError } from './errors.js';
@@ -13,7 +13,7 @@ type Row = Record<string, unknown>;
 type Parameters = { board: number; limit: number } | { topic: number; limit: number };
 type ApiSource = { url: string; method: 'POST'; parameters: Parameters; fetchedAt: string; cacheHit: boolean; encoding: 'utf-8'; transport: 'official_api'; httpStatus: 200 };
 type ApiResponse = { rows: Row[]; source: ApiSource };
-type Options = { prefixLimit?: number; fresh?: boolean };
+type Options = { prefixLimit?: number; fresh?: boolean; signal?: AbortSignal };
 type ReadOptions = Options & { topic: number | string; maxContentChars?: number };
 
 function invalidResponse(): never { throw new ForumError('API_INVALID_RESPONSE', 'The official API returned an unsupported response. No forum content or upstream error text was substituted.'); }
@@ -85,8 +85,7 @@ function topicId(input: number | string): { id: number; messageId: number | null
 
 /** Fixed official read-only POSTs; no browser, cookies, API keys, or account endpoints. */
 export class PublicForumApi {
-  private queue: Promise<unknown> = Promise.resolve();
-  private inFlight = new Map<string, Promise<ApiResponse>>();
+  private reads = new CancellableReads<ApiResponse>(MAX_PENDING_REQUESTS);
   private cache = new Map<string, { response: ApiResponse; bytes: number; expires: number }>();
   private cacheBytes = 0;
   private lastStarted = 0;
@@ -96,19 +95,19 @@ export class PublicForumApi {
   private activity = { networkRequests: 0, cacheHits: 0, coalescedReads: 0 };
   constructor(readonly config: Config, private readonly fetchImpl: typeof fetch = fetch) {}
 
-  private async request(action: 'list' | 'replies', parameters: Parameters, fresh: boolean): Promise<ApiResponse> {
+  private async request(action: 'list' | 'replies', parameters: Parameters, fresh: boolean, signal?: AbortSignal): Promise<ApiResponse> {
     if (this.closed) throw new ForumError('TRANSPORT_CLOSED', 'The official API client has closed.');
+    checkCancelled(signal);
     const key = action + ':' + JSON.stringify(parameters);
     const cached = this.cache.get(key);
     if (!fresh && cached && cached.expires > Date.now()) { this.activity.cacheHits++; return { rows: cached.response.rows, source: { ...cached.response.source, parameters: { ...parameters }, cacheHit: true } }; }
-    const existing = this.inFlight.get(key);
-    if (existing) { this.activity.coalescedReads++; return existing; }
-    if (this.inFlight.size >= MAX_PENDING_REQUESTS) throw new ForumError('CLIENT_BUSY', 'Too many pending official API reads.');
-    const task = this.queue.then(async () => {
+    if (this.reads.has(key, signal)) this.activity.coalescedReads++;
+    return this.reads.get(key, signal, Math.min(this.config.timeoutMs, TOOL_DEADLINE_MS), async signal => {
       if (this.cooldownUntil > Date.now()) throw new ForumError('RATE_LIMITED', 'The official API is in its reported cooldown.', { retryAfterMs: this.cooldownUntil - Date.now() });
-      await delay(Math.max(0, this.lastStarted + this.config.requestIntervalMs - Date.now()));
+      await pause(Math.max(0, this.lastStarted + this.config.requestIntervalMs - Date.now()), signal);
       this.lastStarted = Date.now();
-      const result = await this.fetch(action, parameters);
+      const result = await this.fetch(action, parameters, signal);
+      checkCancelled(signal);
       const bytes = Buffer.byteLength(JSON.stringify(result), 'utf8');
       if (this.config.cacheTtlMs > 0 && this.config.maxCacheEntries > 0 && bytes <= MAX_CACHE_BYTES) {
         const old = this.cache.get(key); if (old) { this.cacheBytes -= old.bytes; this.cache.delete(key); }
@@ -117,14 +116,15 @@ export class PublicForumApi {
       }
       return result;
     });
-    this.queue = task.catch(() => {});
-    this.inFlight.set(key, task);
-    try { return await task; } finally { if (this.inFlight.get(key) === task) this.inFlight.delete(key); }
+
   }
 
-  private async fetch(action: 'list' | 'replies', parameters: Parameters): Promise<ApiResponse> {
+  private async fetch(action: 'list' | 'replies', parameters: Parameters, signal: AbortSignal): Promise<ApiResponse> {
     const url = API_ROOT + action, controller = new AbortController();
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined, body: ReadableStream<Uint8Array> | null | undefined, timer: ReturnType<typeof setTimeout> | undefined;
+    const abort = () => { controller.abort(signal.reason); void reader?.cancel().catch(() => {}); };
+    signal.addEventListener('abort', abort, { once: true });
+    checkCancelled(signal);
     const operation = (async () => {
       try {
         this.activity.networkRequests++;
@@ -154,24 +154,24 @@ export class PublicForumApi {
         if (envelope.error === true) throw new ForumError('API_UPSTREAM_ERROR', 'The official API reported an upstream error; its message and authentication fields are not returned.');
         if (envelope.error !== false || envelope.ecode !== 200 || !Array.isArray(envelope.emsg) || envelope.emsg.length > parameters.limit || !envelope.emsg.every(row => row && typeof row === 'object' && !Array.isArray(row))) invalidResponse();
         return { rows: envelope.emsg as Row[], source: { url, method: 'POST' as const, parameters: { ...parameters }, fetchedAt: new Date().toISOString(), cacheHit: false, encoding: 'utf-8' as const, transport: 'official_api' as const, httpStatus: 200 as const } };
-      } catch (error) { if (error instanceof ForumError) throw error; throw new ForumError(controller.signal.aborted ? 'TIMEOUT' : 'API_NETWORK_ERROR', controller.signal.aborted ? 'The official API request timed out.' : 'The official API could not be reached. No response body or private diagnostics are exposed.'); }
+      } catch (error) { checkCancelled(signal); if (error instanceof ForumError) throw error; throw new ForumError(controller.signal.aborted ? 'TIMEOUT' : 'API_NETWORK_ERROR', controller.signal.aborted ? 'The official API request timed out.' : 'The official API could not be reached. No response body or private diagnostics are exposed.'); }
       finally { if (reader) void reader.cancel().catch(() => {}); else void body?.cancel().catch(() => {}); }
     })();
     const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => { controller.abort(); void reader?.cancel().catch(() => {}); reject(new ForumError('TIMEOUT', 'The official API request timed out.')); }, this.config.timeoutMs); });
-    try { return await Promise.race([operation, timeout]); } finally { if (timer) clearTimeout(timer); }
+    try { return await interruptible(Promise.race([operation, timeout]), signal); } finally { if (timer) clearTimeout(timer); signal.removeEventListener('abort', abort); }
   }
 
   catalog() {
     return { boards: researchBoards.map(board => ({ ...board })), source: { kind: 'curated_local_catalog', observedOn: RESEARCH_BOARDS_VERIFIED_ON, live: false }, coverage: { liveDirectoryVerified: false, apiBoardFilterVerified: false, exhaustive: false, note: 'These board IDs were observed in native HTML previously. The API returned identical rows for different selectors, including an invalid board; API rows cannot establish membership in these boards. This is not a live directory.' } };
   }
-  async status(fresh = true) {
-    const sample = await this.listTopics({ board: 205, prefixLimit: 1, fresh });
+  async status(fresh = true, signal?: AbortSignal) {
+    const sample = await this.listTopics({ board: 205, prefixLimit: 1, fresh, signal });
     if (!sample.topics.length) throw new ForumError('API_SAMPLE_EMPTY', 'The sample board did not provide a topic. This is not accepted as verified content access.');
     return { service: 'underc0de-mcp', mode: 'live_official_api', accessVerified: true, verificationScope: 'topic_data_only_unverified_board_scope', browserRequired: false, requestedBoardId: 205, sampleTopicId: sample.topics[0]!.id, source: sample.source, activity: { ...this.activity }, coverage: { liveDirectoryVerified: false, boardFilterVerified: false, fullTextSearchVerified: false, exhaustive: false, nativePaginationSupported: false }, limits: { maxPrefixLimit: API_MAX_PREFIX, publishedOperatorQuota: null, persistentContentStorage: false, automaticRetries: false }, retryAfterMs: Math.max(0, this.cooldownUntil - Date.now()) };
   }
   async listTopics(options: { board?: number | string } & Options = {}) {
     const board = boardId(options.board ?? 205), limit = bounded(options.prefixLimit ?? 30, 1, API_MAX_PREFIX, 'prefixLimit');
-    const response = await this.request('list', { board, limit }, options.fresh ?? false), seen = new Set<number>();
+    const response = await this.request('list', { board, limit }, options.fresh ?? false, options.signal), seen = new Set<number>();
     const topics = response.rows.map(row => {
       const topic = number(row, 'id_topic', 1); if (seen.has(topic)) invalidResponse(); seen.add(topic);
       const locked = number(row, 'locked', 0, 2), sticky = number(row, 'is_sticky', 0, 1);
@@ -181,7 +181,7 @@ export class PublicForumApi {
   }
   private async messages(input: number | string, options: Options) {
     const ref = topicId(input), limit = bounded(options.prefixLimit ?? 30, 1, API_MAX_PREFIX, 'prefixLimit');
-    const response = await this.request('replies', { topic: ref.id, limit }, options.fresh ?? true), seen = new Set<number>();
+    const response = await this.request('replies', { topic: ref.id, limit }, options.fresh ?? true, options.signal), seen = new Set<number>();
     const messages = response.rows.map(row => {
       const topic = number(row, 'id_topic', 1), message = number(row, 'id_msg', 1);
       if (topic !== ref.id || seen.has(message)) invalidResponse(); seen.add(message);
@@ -213,13 +213,13 @@ export class PublicForumApi {
     const maxResults = bounded(options.maxResults ?? 30, 1, 100, 'maxResults'), limit = bounded(options.prefixLimit ?? 30, 1, API_MAX_PREFIX, 'prefixLimit');
     const normalize = (value: string) => value.normalize('NFKD').replace(/\p{M}/gu, '').toLocaleLowerCase('es');
     const terms = [...new Set(normalize(options.query.trim()).split(/\s+/))]; if (terms.length > 16) throw new ForumError('INVALID_ARGUMENT', 'Use at most 16 title query terms.');
-    const listing = await this.listTopics({ board: options.board, prefixLimit: limit, fresh: options.fresh });
+    const listing = await this.listTopics({ board: options.board, prefixLimit: limit, fresh: options.fresh, signal: options.signal });
     const results = listing.topics.flatMap(topic => { const matchedTerms = terms.filter(term => normalize(topic.title).includes(term)); return (options.match === 'any' ? matchedTerms.length > 0 : matchedTerms.length === terms.length) ? [{ ...topic, matchedTerms, source: listing.source }] : []; });
     return { method: 'bounded_api_prefix_title_scan', query: options.query.trim(), match: options.match ?? 'all', requestedBoardId: listing.requestedBoardId, results: results.slice(0, maxResults), source: listing.source, coverage: { titleOnly: true, nativeFullTextSearch: false, exhaustive: false, boardFilterVerified: false, scope: 'upstream_window_unverified_board_filter', upstreamPaginationSupported: false, prefixLimit: limit, topicsScanned: listing.topics.length, distinctTopicsScanned: listing.topics.length, matchingTopicsInWindow: results.length, matchingTopicsOmitted: Math.max(0, results.length - maxResults), note: 'Only one API prefix was scanned. Board membership/filtering is unverified; repeated selectors are not independent boards. Zero matches says nothing about message bodies, older topics, or the forum corpus.' } };
   }
   close(): Promise<void> {
     this.closed = true;
-    this.closing ??= this.queue.then(() => { this.cache.clear(); this.cacheBytes = 0; });
+    this.closing ??= this.reads.settled().then(() => { this.cache.clear(); this.cacheBytes = 0; });
     return this.closing;
   }
 }

@@ -1,3 +1,4 @@
+import { CancellableReads, checkCancelled, TOOL_DEADLINE_MS } from './cancellation.js';
 import type { Config } from './config.js';
 import { BrowserSession } from './browser.js';
 import { ForumError } from './errors.js';
@@ -5,7 +6,7 @@ import { HtmlSolverClient } from './html-solver.js';
 import { ForumHttpClient, MAX_CACHE_BYTES, MAX_PENDING_REQUESTS, publicReadUrl, type HttpResult } from './http.js';
 
 export interface ForumReadTransport {
-  get(path: string, options?: { fresh?: boolean }): Promise<HttpResult>;
+  get(path: string, options?: { fresh?: boolean; signal?: AbortSignal }): Promise<HttpResult>;
   status(): unknown;
 }
 
@@ -16,7 +17,7 @@ export class ForumTransport implements ForumReadTransport {
   readonly solver: HtmlSolverClient;
   private browserPreferred = false;
   private solverPreferred = false;
-  private inFlight = new Map<string, Promise<HttpResult>>();
+  private reads = new CancellableReads<HttpResult>(MAX_PENDING_REQUESTS, false);
   private closed = false;
   private resettingSession = false;
   private closingTask?: Promise<void>;
@@ -27,20 +28,16 @@ export class ForumTransport implements ForumReadTransport {
     this.solver = dependencies.solver ?? new HtmlSolverClient(config);
   }
 
-  async get(path: string, options: { fresh?: boolean } = {}): Promise<HttpResult> {
+  async get(path: string, options: { fresh?: boolean; signal?: AbortSignal } = {}): Promise<HttpResult> {
     if (this.closed) throw new ForumError('TRANSPORT_CLOSED', 'This forum transport has closed. Create a new client.');
     if (this.resettingSession) throw new ForumError('CLIENT_BUSY', 'Wait for the dedicated browser session to finish closing.');
     const url = publicReadUrl(path), key = url.href;
-    const pending = this.inFlight.get(key);
-    if (pending) return { ...await pending };
-    if (this.inFlight.size >= MAX_PENDING_REQUESTS) throw new ForumError('CLIENT_BUSY', 'Too many pending public reads. Wait for the current reads to finish.');
-    const task = this.read(path, options);
-    this.inFlight.set(key, task);
-    try { return { ...await task }; }
-    finally { if (this.inFlight.get(key) === task) this.inFlight.delete(key); }
+    checkCancelled(options.signal);
+    const result = await this.reads.get(key, options.signal, TOOL_DEADLINE_MS, signal => this.read(path, { ...options, signal }));
+    return { ...result };
   }
 
-  private async read(path: string, options: { fresh?: boolean }): Promise<HttpResult> {
+  private async read(path: string, options: { fresh?: boolean; signal?: AbortSignal }): Promise<HttpResult> {
     if (this.config.transport === 'http') return this.http.get(path, options);
     if (this.config.transport === 'solver' || this.solverPreferred) return this.solver.get(path, options);
     if (this.config.transport === 'auto' && !this.browserPreferred) {
@@ -70,7 +67,7 @@ export class ForumTransport implements ForumReadTransport {
       htmlSolverFallbackTriggered: this.solverPreferred,
       htmlSolver: this.solver.status(),
       browserCache: this.browser.cacheStats(),
-      pendingReads: this.inFlight.size,
+      pendingReads: this.reads.size,
       maxPendingReads: MAX_PENDING_REQUESTS,
       http: this.http.status(),
       cacheLimits: { perBackendSerializedBytes: MAX_CACHE_BYTES, combinedSerializedBytesUpperBound: (this.config.htmlSolverUrl ? 3 : 2) * MAX_CACHE_BYTES, heapOverheadAdditional: true },
@@ -80,23 +77,23 @@ export class ForumTransport implements ForumReadTransport {
     };
   }
 
-  openSession() {
+  openSession(signal?: AbortSignal) {
     if (this.closed) throw new ForumError('TRANSPORT_CLOSED', 'This forum transport has closed.');
-    return this.browser.openSession();
+    return this.browser.openSession(signal);
   }
-  async sessionStatus() { return { ...await this.browser.status(), htmlSolver: this.solver.status() }; }
-  async closeSession() {
+  async sessionStatus(signal?: AbortSignal) { return { ...await this.browser.status(signal), htmlSolver: this.solver.status() }; }
+  async closeSession(signal?: AbortSignal) {
     if (this.resettingSession) throw new ForumError('CLIENT_BUSY', 'A dedicated browser close is already pending.');
     this.resettingSession = true;
     this.solver.clearCache();
-    try { return await this.browser.closeSession(); }
+    try { return await this.browser.closeSession(signal); }
     finally { this.resettingSession = false; }
   }
   close(): Promise<void> {
     if (this.closingTask) return this.closingTask;
     this.closed = true;
     this.closingTask = (async () => {
-      await Promise.allSettled([...this.inFlight.values()]);
+      await this.reads.settled();
       this.http.clearCache();
       await this.solver.close();
       await this.browser.close();

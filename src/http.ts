@@ -1,4 +1,4 @@
-import { setTimeout as delay } from 'node:timers/promises';
+import { CancellableReads, checkCancelled, interruptible, pause, TOOL_DEADLINE_MS } from './cancellation.js';
 import type { Config } from './config.js';
 import { ForumError } from './errors.js';
 
@@ -117,10 +117,9 @@ function inspectDocument(html: string): void {
 /** Anonymous GET-only transport for the public SMF pages and RSS feed. */
 export class ForumHttpClient {
   private readonly cache = new Map<string, Cached>();
-  private readonly inFlight = new Map<string, Promise<HttpResult>>();
+  private readonly reads = new CancellableReads<HttpResult>(MAX_PENDING_REQUESTS);
   private cacheBytes = 0;
   private cacheGeneration = 0;
-  private tail: Promise<void> = Promise.resolve();
   private lastStarted = 0;
   private cooldownUntil = 0;
   private cooldownCode: 'RATE_LIMITED' | 'UPSTREAM_UNAVAILABLE' = 'RATE_LIMITED';
@@ -133,7 +132,8 @@ export class ForumHttpClient {
 
   constructor(private readonly config: Config, private readonly fetchImpl: typeof fetch = fetch) {}
 
-  async get(path: string, options: { fresh?: boolean } = {}): Promise<HttpResult> {
+  async get(path: string, options: { fresh?: boolean; signal?: AbortSignal } = {}): Promise<HttpResult> {
+    checkCancelled(options.signal);
     const url = publicReadUrl(path);
     const key = url.href;
     const cached = this.cache.get(key);
@@ -144,12 +144,11 @@ export class ForumHttpClient {
       return { ...cached.result, cacheHit: true };
     }
     if (cached && cached.expiresAt <= Date.now()) this.removeCached(key);
-    const pending = this.inFlight.get(key);
-    if (pending) { this.deduplicated++; return { ...await pending }; }
-    if (this.inFlight.size >= MAX_PENDING_REQUESTS) throw new ForumError('CLIENT_BUSY', 'Too many pending public reads. Wait for the current requests to finish.', { maxPendingRequests: MAX_PENDING_REQUESTS });
     const generation = this.cacheGeneration;
-    const task = this.enqueue(async () => {
-      const result = await this.perform(url);
+    if (this.reads.has(key, options.signal)) this.deduplicated++;
+    const result = await this.reads.get(key, options.signal, Math.min(this.config.timeoutMs, TOOL_DEADLINE_MS), async signal => {
+      const result = await this.perform(url, signal);
+      checkCancelled(signal);
       if (generation === this.cacheGeneration) {
         this.removeCached(key);
         const bytes = Buffer.byteLength(JSON.stringify(result), 'utf8');
@@ -165,9 +164,7 @@ export class ForumHttpClient {
       }
       return result;
     });
-    this.inFlight.set(key, task);
-    try { return { ...await task }; }
-    finally { if (this.inFlight.get(key) === task) this.inFlight.delete(key); }
+    return { ...result };
   }
 
   status() {
@@ -176,7 +173,7 @@ export class ForumHttpClient {
     return {
       origin: FORUM_ORIGIN, authentication: 'anonymous', transport: 'public_html_and_rss',
       networkRequests: this.requests, retries: this.retries, redirects: this.redirects,
-      cacheHits: this.hits, deduplicatedRequests: this.deduplicated, inFlightRequests: this.inFlight.size,
+      cacheHits: this.hits, deduplicatedRequests: this.deduplicated, inFlightRequests: this.reads.size,
       maxPendingRequests: MAX_PENDING_REQUESTS, cacheEntries: this.cache.size, validCacheEntries,
       cacheBytes: this.cacheBytes, maxCacheBytes: MAX_CACHE_BYTES,
       cacheTtlMs: this.config.cacheTtlMs, maxCacheEntries: this.config.maxCacheEntries,
@@ -198,40 +195,40 @@ export class ForumHttpClient {
     if (old) { this.cacheBytes -= old.bytes; this.cache.delete(key); }
   }
 
-  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
-    const task = this.tail.then(operation, operation);
-    this.tail = task.then(() => undefined, () => undefined);
-    return task;
-  }
-
-  private async pace(): Promise<void> {
+  private async pace(signal: AbortSignal): Promise<void> {
     const waitMs = Math.max(0, this.lastStarted + this.config.requestIntervalMs - Date.now());
-    if (waitMs) await delay(waitMs);
+    if (waitMs) await pause(waitMs, signal);
+    checkCancelled(signal);
     this.lastStarted = Date.now();
   }
 
-  private async perform(url: URL): Promise<HttpResult> {
+  private async perform(url: URL, signal: AbortSignal): Promise<HttpResult> {
     if (this.cooldownUntil > Date.now()) throw new ForumError(this.cooldownCode, 'The forum requested a pause before another public read.', { retryAfterMs: this.cooldownUntil - Date.now() });
     for (let attempt = 0; ; attempt++) {
       try {
-        const data = await this.attempt(url, attempt);
+        checkCancelled(signal);
+        const data = await this.attempt(url, attempt, signal);
         const fetchedAt = new Date().toISOString();
         this.lastSuccessAt = fetchedAt;
         return { ...data, fetchedAt, cacheHit: false };
       } catch (error) {
+        checkCancelled(signal);
         const failure = error instanceof ForumError ? error : new ForumError('NETWORK_ERROR', 'The public forum could not be reached.');
         const retryable = ['NETWORK_ERROR', 'TIMEOUT', 'RATE_LIMITED', 'UPSTREAM_UNAVAILABLE'].includes(failure.code);
         const supplied = failure.details?.retryAfterMs;
         const waitMs = typeof supplied === 'number' ? supplied : Math.min(1000 * 2 ** attempt, MAX_RETRY_WAIT_MS);
         if (!retryable || attempt >= this.config.maxRetries || waitMs > MAX_RETRY_WAIT_MS) throw failure;
         this.retries++;
-        if (waitMs > 0) await delay(Math.ceil(waitMs));
+        if (waitMs > 0) await pause(Math.ceil(waitMs), signal);
       }
     }
   }
 
-  private async attempt(initial: URL, attempt: number): Promise<Omit<HttpResult, 'fetchedAt' | 'cacheHit'>> {
+  private async attempt(initial: URL, attempt: number, signal: AbortSignal): Promise<Omit<HttpResult, 'fetchedAt' | 'cacheHit'>> {
     const controller = new AbortController();
+    const abort = () => controller.abort(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    checkCancelled(signal);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
@@ -246,7 +243,7 @@ export class ForumHttpClient {
         if (controller.signal.aborted) throw new ForumError('TIMEOUT', 'The public forum request timed out.');
         if (visited.has(url.href)) throw new ForumError('UNSAFE_REDIRECT', 'The public forum returned a redirect loop.');
         visited.add(url.href);
-        await this.pace();
+        await this.pace(signal);
         if (controller.signal.aborted) throw new ForumError('TIMEOUT', 'The public forum request timed out.');
         this.requests++;
         const response = await this.fetchImpl(url, {
@@ -301,12 +298,13 @@ export class ForumHttpClient {
         return { html, sourceUrl: url.href, encoding, httpStatus: response.status, httpStatusSource: 'http_response' as const };
       }
     })();
-    try { return await Promise.race([operation, timeout]); }
+    try { return await interruptible(Promise.race([operation, timeout]), signal); }
     catch (error) {
+      checkCancelled(signal);
       if (error instanceof ForumError) throw error;
       if (controller.signal.aborted) throw new ForumError('TIMEOUT', 'The public forum request timed out.');
       throw new ForumError('NETWORK_ERROR', 'The public forum could not be reached.');
-    } finally { if (timer) clearTimeout(timer); }
+    } finally { if (timer) clearTimeout(timer); signal.removeEventListener('abort', abort); }
   }
 
   private cancel(response: Response): void { void response.body?.cancel().catch(() => undefined); }
