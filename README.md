@@ -88,6 +88,8 @@ node dist/cli.js auth
 
 This opens a visible browser for normal manual verification and keeps it available for the server to reuse. Complete the site's requested step there, then press **Ctrl+C** to release the session lock before running `check` or connecting MCP. The dedicated Chromium browser can remain open for reuse. Then verify the connection:
 
+The `auth` status poll stays open if the challenge page is navigating between checks; it reports the next stable session state once navigation settles. It does not interact with the verification page.
+
 ```sh
 node dist/cli.js check
 ```

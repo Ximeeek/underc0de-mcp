@@ -86,6 +86,8 @@ Dla **zarządzanej, dedykowanej przeglądarki**, gdy strona wymaga ręcznego kro
 node dist/cli.js auth
 ```
 
+Polling statusu `auth` pozostaje aktywny, gdy strona weryfikacji nawiguje między kolejnymi odczytami; wyświetli następny stabilny stan sesji po zakończeniu nawigacji. Nie wchodzi w interakcję ze stroną weryfikacji.
+
 Komenda otwiera widoczne okno do normalnej weryfikacji i zostawia je dostępne do ponownego użycia przez serwer. Wykonaj wymagany krok w tym oknie, następnie naciśnij **Ctrl+C**, aby zwolnić blokadę sesji przed `check` albo połączeniem klienta MCP. Dedykowane okno Chromium może pozostać otwarte do ponownego użycia. Następnie sprawdź dostęp:
 
 ```sh

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { setTimeout as delay } from 'node:timers/promises';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { readAuthStatus } from './auth.js';
 import { loadConfig } from './config.js';
 import { errorDetails, ForumError } from './errors.js';
 import { createServer, VERSION } from './server.js';
@@ -21,12 +22,14 @@ async function main() {
     const stop = () => { stopped = true; };
     for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, stop);
     try {
-      let previous = JSON.stringify(await transport.openSession());
-      console.log(previous);
+      const initialState = await readAuthStatus(() => transport.openSession());
+      let previous = initialState ? JSON.stringify(initialState) : null;
+      if (previous) console.log(previous);
       process.stderr.write('Complete any normal site verification in this dedicated browser. Press Ctrl+C before connecting MCP. No automated challenge interaction is performed.\n');
       while (!stopped) {
         await delay(1000);
-        const state = await transport.sessionStatus();
+        const state = await readAuthStatus(() => transport.sessionStatus());
+        if (!state) continue;
         const current = JSON.stringify(state);
         if (current !== previous) { console.log(current); previous = current; }
         if (state.state === 'not_started') break;
