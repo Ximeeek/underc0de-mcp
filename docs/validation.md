@@ -4,9 +4,11 @@ Observation date: **2026-12-06**. These are independent project observations, no
 
 ## Local acceptance
 
-**136 offline tests passed**, with no failures or skipped tests, on Windows with Node.js 24.18.1. The suite exercises fixed-origin URL validation, response budgets/timeouts/redirects/cooldowns, memory bounds, browser ownership and cleanup, optional runtime isolation, parser semantics on **synthetic** fixtures, content windows and real child-process stdio MCP clients. Protocol checks discover all 14 tools, the resource and prompt without network access or browser startup.
+**162 offline tests passed**, with no failures or skipped tests, on Windows with Node.js 24.18.1. The initial release passed 136; the session-reliability follow-up adds 26 checks. The suite exercises fixed-origin URL validation, response budgets/timeouts/redirects/cooldowns, memory bounds, browser ownership and cleanup, optional runtime isolation, parser semantics on **synthetic** fixtures, content windows and real child-process stdio MCP clients. Protocol checks discover all 14 tools, the resource and prompt without network access or browser startup.
 
 Regression checks cover closing the selected forum tab without leaking a CDP connection, preserving an attached browser, reusing a Camoufox context, and completing asynchronous transport cleanup when stdin closes. TypeScript checking and source compilation passed. A clean `npm ci` succeeded; the production dependency audit reported **zero vulnerabilities**.
+
+The follow-up also verifies session-wide challenge preservation across queued URLs, correct target selection after manual verification, bounded ready-tab preference, temporary redirect interception, successful-response precedence over an older challenge response, Retry-After restoration across MCP instances, document-identity checks, checkpoint limits/atomic replacement, and bounded optional metadata observation. The independent review's reproduced response race, failed-tab selection and unbounded metadata wait have regression coverage. The package dry run includes the compiled checkpoint module and excludes local session files. These checks do not measure challenge frequency on the live site.
 
 ```sh
 npm ci
@@ -21,7 +23,7 @@ The GitHub CI workflow runs the offline checks on Node.js 22 and 24 on Linux and
 
 The separate `Manual anonymous HTTP acceptance` workflow runs only on explicit dispatch and probes anonymous HTTP from its GitHub runner. It has no operator browser/profile. Cloudflare can legitimately block that workflow; its outcome must not be substituted for local browser-session acceptance. No scheduled live crawler is enabled.
 
-## Live stdio acceptance
+## Historical live stdio acceptance
 
 The actual child-process MCP acceptance run completed with **documented native guest-search restrictions**, using an explicitly attached Thorium session on loopback CDP and ordinary same-origin browser fetch. The operator manually completed the renewed Cloudflare verification before this run. The machine-readable [live report](live-validation.json) retains check outcomes, counts, timestamps, actual response statuses and transport evidence without post bodies or session data.
 
@@ -59,6 +61,12 @@ AI labels were separately observed in real source markup: `.inner > .u0ia-tag` a
 Native Node fetch and Python urllib returned HTTP 403 with `cf-mitigated: challenge` for the tested forum routes. Initial fresh managed Chrome and Camoufox attempts also returned verification. A previously readable Thorium session subsequently required another manual verification during continuation. After the operator completed it, the attached session passed the content-level checks above.
 
 No challenge document is used as a successful board, post, search or RSS result. Live access depends on the selected browser/profile, current controls and actual permissions. The successful session does not guarantee admission for a new profile or every network. Historical failed HTTP/API probes remain failed probes; they are not substituted for the successful forum reads. See [access research](access-research.md) and [feature research](feature-research.md).
+
+## Session reliability follow-up: currently blocked live access
+
+The separate [follow-up report](session-reliability-validation.json), recorded at **2026-12-06 11:41 UTC**, used the saved local Codex attachment configuration with the rebuilt server. Real child-process stdio initialization discovered all 14 tools, the resource/prompt/offline plan passed, and disconnect released the session lock. Actual directory access returned **`BROWSER_NOT_ATTACHABLE`**; 13 downstream checks were explicitly not run. The live command exited nonzero as expected for blocked acceptance.
+
+The configured local browser endpoint was unavailable during both a direct diagnostic connection and the saved-configuration CLI check. This outcome establishes neither a new Cloudflare loop nor readable forum content. No personal browser was launched, restarted or closed. The earlier successful content-level run is preserved separately above; it is not reused as proof that the current connection works. Source-backed conclusions and rerun prerequisites are in [session reliability](session-reliability.md).
 
 ## Packaging and publication
 

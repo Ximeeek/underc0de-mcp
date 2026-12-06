@@ -2,6 +2,8 @@
 
 Verification date: **2026-12-06 (UTC)**.
 
+Follow-up: [session reliability investigation](session-reliability.md) documents the comparison with the sibling MCP, official Cloudflare/Playwright sources, client fixes and the currently unavailable configured browser endpoint. Earlier live results below remain historical evidence, not a claim about the current browser connection.
+
 ## Historical direct HTTP observations
 
 The following are direct transport observations from the development machine, not claims that every network or browser receives the same response. Requests were sequential and spaced by at least 1.6 seconds. Python `urllib.request` and Node.js native `fetch` both encountered a Cloudflare challenge. No challenge solver, proxy, stealth browser, CAPTCHA service, login, or token manipulation was used.

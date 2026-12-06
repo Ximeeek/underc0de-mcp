@@ -10,6 +10,8 @@ Serwer Model Context Protocol do odczytu publicznego forum Underc0de i badań na
 
 To niezależny klient, a nie oficjalna integracja Underc0de. Nie potrzebuje klucza API ani tokenu OAuth. Nie oznacza to gwarancji dostępu gościa do każdej strony lub wyszukiwarki.
 
+**Najnowsza walidacja trwałości sesji:** 162 testy offline przechodzą. Bieżący test live jest zablokowany, ponieważ skonfigurowany lokalny endpoint przeglądarki nie odpowiada (`BROWSER_NOT_ATTACHABLE`); wcześniejsze udane odczyty pozostają zapisem historycznym. Zobacz [nowy raport](docs/session-reliability-validation.json) i [badanie sesji](docs/session-reliability.md).
+
 ## Instalacja
 
 Wymagane są Node.js 22 lub nowszy i npm. Domyślny silnik przeglądarkowy potrzebuje zwykłej instalacji Google Chrome albo Microsoft Edge. `playwright-core` steruje tą przeglądarką; projekt nie pobiera własnej dystrybucji Chromium. Opcjonalny, osobno instalowany silnik Camoufox opisano niżej.
@@ -98,6 +100,16 @@ Alternatywnie ustaw `UNDERC0DE_ATTACH_PROFILE_DIR` na dokładny istniejący kata
 `session_status` zwraca `browserOwnership: attached`. W tym trybie `close_session`, komenda `close-session` i zakończenie procesu tylko odłączają MCP. Nigdy nie zamykają, nie restartują ani nie zastępują osobistej przeglądarki, niezależnie od `KEEP_BROWSER_ALIVE`. Cookies pozostają w przeglądarce; nie są eksportowane ani przenoszone między profilami.
 
 Domyślne `UNDERC0DE_BROWSER_FETCH=true` pozwala wykonywać obsługiwany odczyt przez fetch w tym samym originie z już czytelnego dokumentu forum i zwykłej sesji przeglądarki. Rzeczywisty status odpowiedzi i pochodzenie pozostają w wyniku. Ustaw `false` tylko wtedy, gdy świadomie wybierasz nawigację wybranej karty forum. W obu ścieżkach obowiązuje lista dopuszczonych tras; nie jest to narzędzie do dowolnego sterowania przeglądarką lub pobierania adresów. Nie udostępniaj endpointu sterującego innym komputerom.
+
+### Trwałość sesji i ponowna weryfikacja
+
+MCP zachowuje trwającą weryfikację dla **wszystkich** odczytywanych adresów, również przy `fresh=true`. Kolejne narzędzie w kolejce nie przeładowuje ani nie opuszcza tego ekranu. Po ręcznym ukończeniu odczyt tej samej strony może użyć istniejącego dokumentu z jego rzeczywistym czasem nawigacji; inny adres nadal wymaga odczytu właściwej strony. Przy podłączaniu serwer sprawdza najwyżej osiem obsługiwanych kart forum i preferuje czytelną zamiast starego challenge lub strony błędu HTTP. Nie odczytuje treści pozostałych kart.
+
+Zwykły fetch w tym samym originie oraz ręczna weryfikacja działają bez stale zainstalowanego przechwytywania Playwright. Ochrona przekierowań istnieje tylko podczas jawnej nawigacji wykonywanej przez MCP i jest zdejmowana w `finally`, również po błędzie. Dzięki temu klient nie wyłącza stale cache HTTP wybranej karty. `session_status` zwraca liczniki `activity`, `challengeScope: session`, `navigationInterception: mcp_navigation_only` i `checkpointRestored`, rozróżniając żądania sieciowe, użycie DOM i cache treści.
+
+Opcjonalny `session-checkpoint.json` w `UNDERC0DE_DATA_DIR` zachowuje odstępy żądań, Retry-After, kanoniczne publiczne adresy dokumentów i metadane statusu odpowiedzi. Nie zawiera cookies, nagłówków, tokenów formularzy ani treści forum. Zamiast endpointu przeglądarki zapisuje identyfikator SHA-256; status dokumentu odtwarza tylko przy zgodnym URL i `performance.timeOrigin`. Odczyt ma limit 16 KiB; błędne lub niedopasowane dane są ignorowane. Nieudany zapis atomowy nie blokuje odczytu forum, a obserwacja metadanych ma limit 500 ms. Checkpoint pozostaje poza Gitem i paczką.
+
+Serwis może ponownie zażądać weryfikacji mimo wcześniejszego poprawnego dostępu. Klient nie przedłuża ustawień dostępu operatora i nie gwarantuje braku kolejnych challenge. Nie ponawiaj ich w pętli ani nie wymieniaj działającego profilu. Trwały interfejs maszynowy wymaga API operatora lub jawnie zatwierdzonych zasad dostępu. [Badanie trwałości sesji](docs/session-reliability.md) podaje źródła, różnice implementacyjne i granice bieżącej walidacji.
 
 ## Opcjonalny runtime Camoufox
 

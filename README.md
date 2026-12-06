@@ -10,6 +10,8 @@ A read-only Model Context Protocol server for researching the public Underc0de f
 
 This is an independent client, not an official Underc0de integration. It does not need an API key or OAuth token. That does not guarantee that every guest page or native search is accessible without a session.
 
+**Latest reliability follow-up:** 162 offline tests pass. Current live acceptance is blocked because the configured local browser endpoint is unavailable (`BROWSER_NOT_ATTACHABLE`); earlier successful content reads remain historical evidence. See the [follow-up report](docs/session-reliability-validation.json) and [session research](docs/session-reliability.md).
+
 ## Install
 
 Requirements: Node.js 22 or newer and npm. The default browser engine additionally needs a normal installed Google Chrome or Microsoft Edge. `playwright-core` drives that browser; this project does not download a browser distribution. An optional, separately provisioned Camoufox engine is described below.
@@ -98,6 +100,16 @@ Alternatively, set `UNDERC0DE_ATTACH_PROFILE_DIR` to the exact existing browser 
 `session_status` reports `browserOwnership: attached`. In this mode `close_session`, the `close-session` CLI command and process shutdown only detach the MCP connection. They never close, restart or replace the personal browser, regardless of `KEEP_BROWSER_ALIVE`. Cookies stay in the browser and are never exported or transferred between profiles.
 
 `UNDERC0DE_BROWSER_FETCH=true` is the default: supported reads can use same-origin fetch from an already readable forum document, reusing its ordinary session. Actual response status and provenance remain in the result. Set it to `false` only if you deliberately prefer navigation of the selected forum tab. Route allowlisting remains enforced in both paths; neither is an arbitrary browser/URL control tool. Do not share the browser-control endpoint with other machines.
+
+### Session reliability and renewed verification
+
+The MCP preserves a pending verification across **all** requested read URLs, including `fresh=true`. Another queued tool does not reload or navigate away from that verification. After manual completion, a request for the same document can reuse it with its original navigation time; a request for another document still reads that actual URL. At attachment, the server examines at most eight supported forum tabs and prefers a readable one over an old challenge or HTTP error page. It does not inspect unrelated tab content.
+
+Normal same-origin fetch and manual verification run without a persistent Playwright route handler. Redirect interception exists only while the MCP performs an explicit top-level navigation and is removed in `finally`, including errors. This avoids permanently disabling the selected tab's HTTP cache. `session_status` exposes `activity` counters, `challengeScope: session`, `navigationInterception: mcp_navigation_only` and `checkpointRestored` so repeated network reads can be distinguished from DOM or content-cache reuse.
+
+An optional `session-checkpoint.json` under `UNDERC0DE_DATA_DIR` retains request timing, Retry-After, canonical public document URLs and response-status metadata. It contains no cookies, headers, form tokens or forum content. The browser endpoint is stored only as a SHA-256 identity; document status is restored only if both URL and `performance.timeOrigin` match. Reads are capped at 16 KiB; invalid or mismatched metadata are ignored. Atomic checkpoint failures do not prevent forum reads, and metadata observation is bounded to 500 ms. Checkpoints stay outside Git and package contents.
+
+The site may require a new verification even after previous successful access. The client cannot extend the operator's clearance lifetime or promise that challenges never recur. Do not repeatedly retry a challenge, rotate profiles or replace a working browser session. For a durable machine interface, an operator-provided API or explicitly approved access policy is needed. See the [source-backed reliability investigation](docs/session-reliability.md) for the implementation differences and current validation limits.
 
 ## Optional Camoufox runtime
 

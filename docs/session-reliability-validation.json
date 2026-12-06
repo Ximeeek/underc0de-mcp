@@ -1,0 +1,101 @@
+{
+  "checkedAt": "2026-12-06T11:41:38.356Z",
+  "transport": "real_child_process_stdio",
+  "endpoint": "https://underc0de.org/foro/",
+  "result": "blocked",
+  "passed": 3,
+  "restricted": 0,
+  "skipped": 0,
+  "notRun": 13,
+  "coverage": {
+    "exhaustive": false,
+    "nativeSearch": "not_run",
+    "nativeRestrictionCountsAsSearchResult": false,
+    "boardTitleSearch": "not_run"
+  },
+  "cacheTtlMsForSmoke": 300000,
+  "requestIntervalMs": 1500,
+  "stderrBytes": 0,
+  "reportContainsPostText": false,
+  "checks": [
+    {
+      "name": "real child-process stdio initialization and tool discovery",
+      "status": "passed",
+      "metadata": {
+        "tools": 14
+      }
+    },
+    {
+      "name": "research resource prompt and explicitly offline plan",
+      "status": "passed",
+      "metadata": {
+        "curatedQueries": 9,
+        "liveFindings": false
+      }
+    },
+    {
+      "name": "actual live forum directory access",
+      "status": "blocked",
+      "code": "BROWSER_NOT_ATTACHABLE"
+    },
+    {
+      "name": "live public board discovery without fixed fixture IDs",
+      "status": "not_run"
+    },
+    {
+      "name": "browse one dynamically discovered nonempty board",
+      "status": "not_run"
+    },
+    {
+      "name": "board continuation follows the returned native offset",
+      "status": "not_run"
+    },
+    {
+      "name": "read a dynamically discovered topic with attributable message IDs",
+      "status": "not_run"
+    },
+    {
+      "name": "verify the exact message returned by the live topic",
+      "status": "not_run"
+    },
+    {
+      "name": "recover a second character window only when the live message needs one",
+      "status": "not_run"
+    },
+    {
+      "name": "bounded batch comparison retains live source provenance",
+      "status": "not_run"
+    },
+    {
+      "name": "reference extraction stays inert and cites the actual source messages",
+      "status": "not_run"
+    },
+    {
+      "name": "bounded live board-title search is explicit and nonexhaustive",
+      "status": "not_run"
+    },
+    {
+      "name": "native search returns actual rows or an explicit native no-match response",
+      "status": "not_run"
+    },
+    {
+      "name": "native search continuation follows the reported offset",
+      "status": "not_run"
+    },
+    {
+      "name": "live RSS is a bounded recent window rather than a full-site archive",
+      "status": "not_run"
+    },
+    {
+      "name": "server keeps stdio protocol diagnostics out of stdout",
+      "status": "not_run"
+    },
+    {
+      "name": "stdio disconnect releases the owned session lock",
+      "status": "passed",
+      "metadata": {
+        "sessionLockReleased": true
+      }
+    }
+  ]
+}
