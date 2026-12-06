@@ -18,7 +18,8 @@ const observedCode = `<pre class="line-numbers language-yaml" tabindex="0" id="c
   <span class="token key atrule">por_defecto</span><span class="token punctuation">:</span> denegar
 <span aria-hidden="true" class="line-numbers-rows"><span>1</span><span>2</span></span></code><span class="u0lang">yaml</span></pre>`;
 const sourceCode = "# Pseudoconfiguración: solo el servicio 'frontend'\n# puede llamar a 'pagos' y únicamente por el método POST\nregla:\n  destino: pagos\n  permitir:\n    - origen: frontend\n      metodos: [POST]\n  por_defecto: denegar";
-const locked = `<span>Los enlaces son solo para miembros. <a href="${home}index.php?action=register">Registrate</a> o <a href="${home}index.php?action=login">iniciá sesión</a></span>`;
+// The actual Spanish template uses action=signup, unlike older SMF register.
+const locked = `<span>Los enlaces son solo para miembros. <a href="${home}index.php?action=signup">Registrate</a> o <a href="${home}index.php?action=login">iniciá sesión</a></span>`;
 
 function board(author: string) {
   return `<html><title>Board</title><body><div id="topic_container"><div class="windowbg"><div class="info"><div class="message_index_title"><span id="msg_169391"><a href="${topic}">Service mesh</a><span class="u0ia-chip" title="Generado por IA">IA</span></span></div><p>Iniciado por <a href="${profile}">${author}</a></p></div><div class="lastpost"><a href="${topic}msg169392/">Diciembre 06, 2026, 10:00</a><a href="${profile}">${author}</a></div></div></div></body></html>`;
@@ -132,9 +133,19 @@ test('F07 observed Spanish placeholders count unavailable destinations while exc
   assert.equal(body.hiddenLinks!.destinationsReconstructed, false);
   assert.deepEqual(body.links, [{ url: 'https://owasp.org/', text: 'Visible source' }]);
   assert.deepEqual(body.hiddenLinks!.authenticationNavigation, [
-    { url: home + 'index.php?action=register', text: 'Registrate', action: 'register' },
+    { url: home + 'index.php?action=signup', text: 'Registrate', action: 'register' },
     { url: home + 'index.php?action=login', text: 'iniciá sesión', action: 'login' },
   ]);
+});
+
+test('F07 current signup and legacy register actions both identify Spanish locked citations', () => {
+  for (const action of ['signup', 'register']) {
+    const body = parseBody(locked.replace('action=signup', 'action=' + action), topic);
+    assert.equal(body.hiddenLinks!.placeholders, 1);
+    assert.equal(body.hiddenLinks!.authenticationNavigation![0]!.action, 'register');
+    assert.equal(body.hiddenLinks!.authenticationNavigation![0]!.url, home + 'index.php?action=' + action);
+    assert.deepEqual(body.links, []);
+  }
 });
 
 test('F07 English notice and anchored authentication navigation remain supported', () => {

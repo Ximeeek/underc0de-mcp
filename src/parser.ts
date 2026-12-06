@@ -57,7 +57,7 @@ function hiddenReferences($: CheerioAPI, root: Selection, base: string) {
     if (parsed.origin !== ORIGIN) return;
     const action = new URLSearchParams(parsed.search.slice(1).replace(/;/g, '&')).get('action');
     const route = parsed.pathname.replace(/\/+$/, '').split('/').at(-1);
-    const kind = action === 'register' || route === 'register' || route === 'registrarse' ? 'register' : action === 'login' || route === 'login' || route === 'ingresar' ? 'login' : null;
+    const kind = action === 'register' || action === 'signup' || route === 'register' || route === 'signup' || route === 'registrarse' ? 'register' : action === 'login' || route === 'login' || route === 'ingresar' ? 'login' : null;
     if (!kind) return;
     authentication.push({ url, text: truncateUnicode(clean(link.text()), 300), action: kind });
     link.replaceWith(' UNDERC0DE_AUTH_' + (authentication.length - 1) + ' ');
