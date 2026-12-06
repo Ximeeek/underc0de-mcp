@@ -104,6 +104,36 @@ test('invalid JSON, transport failures and HTTP redirects are sanitized', async 
   }
 });
 
+test('supported JSON solve errors retain timeout/failure semantics on HTTP errors without leaking diagnostics', async () => {
+  for (const status of [200, 400, 408, 500, 504]) {
+    for (const [message, code] of [
+      ['Error solving the challenge. Timeout after 1.0 seconds.', 'HTML_SOLVER_TIMEOUT'],
+      ['Error: Error solving the challenge. Timeout after 60 seconds.', 'HTML_SOLVER_TIMEOUT'],
+      ['private driver path, cookie=private, token=private', 'HTML_SOLVER_FAILED'],
+      ['private ' + 'x'.repeat(4096) + ' timeout', 'HTML_SOLVER_FAILED'],
+      ['Unrecognized timeout private', 'HTML_SOLVER_FAILED'],
+    ]) {
+      const client = fixture(async () => new Response(JSON.stringify({ status: 'error', message, solution: { cookies: [{ value: 'private' }] } }), { status, headers: { 'content-type': 'application/json' } }));
+      await assert.rejects(client.get('/foro/'), error => {
+        assert.equal((error as { code: string }).code, code);
+        assert.doesNotMatch(JSON.stringify(error) + String(error), /private|driver path|cookie=|token=/);
+        return true;
+      });
+      assert.equal(client.status().cacheEntries, 0);
+      await client.close();
+    }
+  }
+});
+
+test('non-success HTTP responses cannot present a successful solver envelope as forum evidence', async () => {
+  for (const body of [envelope(), null, { status: 'unknown', message: 'private' }]) {
+    const client = fixture(async () => new Response(JSON.stringify(body), { status: 500, headers: { 'content-type': 'application/json' } }));
+    await assert.rejects(client.get('/foro/'), { code: 'HTML_SOLVER_UNAVAILABLE' });
+    assert.equal(client.status().cacheEntries, 0);
+    await client.close();
+  }
+});
+
 test('rendered UTF-8 bytes and both declared and streamed envelope sizes are bounded', async () => {
   let cancelled = 0;
   const streamed = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new Uint8Array(70_000)); }, cancel() { cancelled++; } });
