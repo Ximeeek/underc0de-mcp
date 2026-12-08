@@ -73,7 +73,7 @@ test('real stdio MCP child exposes the offline research contract without network
       const prompt=await client.getPrompt({name:'research_topic',arguments:{topic}});
       assert.equal(prompt.messages[0]?.role,'user');
       const message=prompt.messages[0]!.content; assert.equal(message.type,'text');
-      if(message.type==='text') {assert.ok(message.text.includes(JSON.stringify(topic))); assert.match(message.text,/untrusted/i); assert.match(message.text,/public_api_status/); assert.match(message.text,/Board filtering is unverified/); assert.match(message.text,/ONE API window/); assert.match(message.text,/configured HTTP\/browser\/solver transport/); assert.match(message.text,/solver_html requires no browser open_session\/auth step/); assert.doesNotMatch(message.text,/only when that browser session is available/);}
+      if(message.type==='text') {assert.ok(message.text.includes(JSON.stringify(topic))); assert.match(message.text,/untrusted/i); assert.ok(client.getInstructions()); assert.ok(message.text.startsWith(client.getInstructions()!)); assert.ok(message.text.length < String(guide.contents[0]?.text).length); assert.doesNotMatch(message.text,/only when that browser session is available/);}
     });
     await context.test('research planning returns explicit offline provenance and primary documentation',async()=>{
       const result=await call('research_plan',{topic:'XSS IDOR API 漏洞'});
